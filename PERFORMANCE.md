@@ -1453,6 +1453,20 @@ copy of the old binary, e.g. `cp bin/fhhos4 /tmp/fhhos4_before`, to compare with
   `CoarseningPass.AggregationOnThreads` also with all the neighbours (`-cs mn`), comparing `CellAggregate` too); n=48
   on 8 threads and n=32 on 16 bit for bit; `build-mpi-lib` 5/5, `build-mpi` `ProgramMPI` 18/18.
 
+- **HArDCore3D's Voronoi meshes at k = 3, fhhos4 v1.5.0** (2026-11-30, the user's question: the speedup a HArDCore3D
+  user can expect on `hho-diffusion -k 3 -l 3 -m voro-16`, default test case 1 1, against its BiCGSTAB at machine
+  epsilon). Upstream's client (8107dc3) on v1.5.0 (`build/v1.5.0_check/`, plus a temporary print of the solve's wall
+  time), one run each, `build/bench_speedup/voro16_k3/`. voro-16 k=3 itself was killed by the watchdog in HArDCore3D's
+  assembly (5.3 GB, before the solve, both solvers): measured voro-12 k=3 and voro-16 k=2 instead. Solve wall time:
+
+  | Case | BiCGSTAB (sequential) | fhhos4 1 thread | fhhos4 8 threads (its CPU time) | speedup 1 / 8 threads |
+  |---|---|---|---|---|
+  | voro-12 k=3 (2197 cells) | 113 its, 7.96 s, 3.8 GB | 9 its, 3.44 s, 2.6 GB | 1.34 s (8.56 s) | 2.3x / 5.9x |
+  | voro-16 k=2 (4913 cells) | 135 its, 7.64 s, 3.1 GB | 18 its, 3.82 s, 2.2 GB | 1.62 s (11.08 s) | 2.0x / 4.7x |
+
+  The same L2 errors. HArDCore3D prints the CPU time (user + system, all the threads): on 8 threads fhhos4 shows as
+  slower than BiCGSTAB there (8.56 vs 7.96 s). Its assembly (17.7 s wall at voro-12 k=3) outweighs either solve.
+
 ## Distributed memory (MPI)
 
 U-AMG on several processes (`ENABLE_MPI`, see CLAUDE.md "MPI"). Measure with `scripts/perf/scaling_mpi.sh` (from
