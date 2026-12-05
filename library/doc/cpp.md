@@ -48,12 +48,12 @@ Build options (`cmake -D<OPTION>=<value>`):
 
 | Option | Default | Effect |
 |---|---|---|
-| `ENABLE_OPENMP` | `ON` | Parallel (OpenMP) |
-| `ENABLE_MPI` | `OFF` | The solver on several processes, see [Several processes](mpi.md). Needs MPI and the MPI version of [MUMPS](https://mumps-solver.org); your code is then compiled and linked with MPI too, and the Python module needs mpi4py. In 1.5.0 and before, also `-DENABLE_TESTS=OFF`, unless GoogleTest is installed |
+| `ENABLE_OPENMP` | `ON` | Shared memory parallelism |
+| `ENABLE_MPI` | `OFF` | Requires MPI, the MPI version of [MUMPS](https://mumps-solver.org), and optionally mpi4py for the Python module. |
 | `ENABLE_PYTHON` | `OFF` | The Python module, see [Python](python.md) |
-| `ENABLE_PETSC_PC` | `OFF` | The preconditioner for PETSc, `libfhhos4_petsc`, see [With PETSc](petsc.md). Needs PETSc (found by `pkg-config`) |
-| `ENABLE_MUMPS` | `OFF` | The coarse solver `CoarseSolver::MUMPS` on one process; always on with `ENABLE_MPI`. Without MPI, needs MUMPS's sequential version, e.g. conda-forge's `mumps-seq` |
-| `MUMPS_INCLUDE_DIR`, `MUMPS_LIBRARY` | found | MUMPS is found from its header `dmumps_c.h` and its library `libdmumps`, or given by `-DMUMPS_INCLUDE_DIR=<dir> -DMUMPS_LIBRARY=<path>/libdmumps.so` |
+| `ENABLE_PETSC_PC` | `OFF` | The preconditioner for PETSc, `libfhhos4_petsc`, see [With PETSc](petsc.md). Requires PETSc (found by `pkg-config`). |
+| `ENABLE_MUMPS` | `OFF` | The coarse solver `CoarseSolver::MUMPS` on one process; always ON with `ENABLE_MPI`. Without MPI, needs MUMPS's sequential version, e.g. conda-forge's `mumps-seq` |
+| `MUMPS_INCLUDE_DIR`, `MUMPS_LIBRARY` |  | MUMPS is found from its header `dmumps_c.h` and its library `libdmumps`, or given by `-DMUMPS_INCLUDE_DIR=<dir> -DMUMPS_LIBRARY=<path>/libdmumps.so` |
 | `ENABLE_NATIVE_ARCH` | `OFF` | `-march=native`: optimized for the CPU of the build machine, may not run on others |
 | `ENABLE_64BIT_INDEX` | `OFF` | 64-bit indices (`int64_t`) in `fhhos4::SparseMatrix` (`int` otherwise) |
 
