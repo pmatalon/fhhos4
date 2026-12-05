@@ -59,7 +59,30 @@ Build options (`cmake -D<OPTION>=<value>`):
 
 ### Conda and Spack packages
 
-Coming soon. Currently waiting for review by the Conda and Spack maintainers.
+The library of the latest release, without the program.
+
+From [conda-forge](https://anaconda.org/conda-forge/fhhos4), on Linux (x86_64) and macOS (Intel), in shared memory
+(OpenMP):
+
+```bash
+conda install -c conda-forge fhhos4
+```
+
+From Spack:
+
+```bash
+spack install fhhos4        # with MPI and MUMPS
+spack install fhhos4~mpi    # shared memory only: needs only Eigen
+```
+
+| Variant | Default | Effect |
+|---|---|---|
+| `mpi` | on | `ENABLE_MPI`: MPI and the MPI version of MUMPS |
+| `mumps` | on with `mpi`, off without | `ENABLE_MUMPS`: without `mpi`, MUMPS's sequential version |
+| `int64` | off | `ENABLE_64BIT_INDEX` |
+| `openmp` | on | `ENABLE_OPENMP` |
+
+Then link as below, with `-DCMAKE_PREFIX_PATH=$CONDA_PREFIX`, or after `spack load fhhos4`.
 
 ### Link
 

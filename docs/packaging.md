@@ -39,11 +39,11 @@ conda-forge --experimental`, ~1 min; rattler-build is in the conda env `rattler`
 
 ## conda-forge
 
-staged-recipes PR #35238 (2026-10-17), then the feedstock `conda-forge/fhhos4-feedstock` holds its own recipe: this one
+The feedstock `conda-forge/fhhos4-feedstock` (its maintainer: the author) holds its own recipe: this one
 with the version written out (no experimental feature there) and the archive of the release tag as source (url and
 sha256; its bot updates them at each release). Both take the test client from the sources (`files: source:
 conda/recipe/test/`): its changes reach conda-forge with the release; any other change of `recipe.yaml` goes to the
-feedstock too.
+feedstock too, by a pull request from a fork (a branch pushed to the feedstock itself is built and uploaded).
 
 ## Spack
 
