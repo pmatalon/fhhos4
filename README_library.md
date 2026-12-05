@@ -59,24 +59,19 @@ That's it, no static condensation.
 The library condenses the system internally and solves it for both the
 cell and face unknowns $(x_T, x_F)$.
 
-Then, by the interface of your code:
+Three interfaces are available:
 
-| Interface | Page |
-|---|---|
-| C++: your code links the library | [The library in C++](library/doc/cpp.md): installation, link, symmetric and non-symmetric systems, use as a preconditioner |
-| Python: NumPy arrays and SciPy matrices | [Python](library/doc/python.md) |
-| PETSc: `-pc_type fhhos4`, a preconditioner of its Krylov methods | [PETSc](library/doc/petsc.md) |
+- [C++](library/doc/cpp.md)
+- [Python](library/doc/python.md)
+- Through [PETSc](library/doc/petsc.md)
 
-Common to the three:
-- [The system to give](library/doc/system.md): the blocks and their format, the near null space, the bases, what the
-  setup infers, and the helpers for other matrix formats.
-- [Several processes (MPI)](library/doc/mpi.md): who owns what, the ghost faces, what changes in the solver.
-- [Parameters](library/doc/parameters.md) and constraints.
+See also the dedicated pages:
+- [System and parameters' format](library/doc/system.md)
+- [Several processes (MPI)](library/doc/mpi.md)
+- [Parameters and options](library/doc/parameters.md)
 
 # License
 
-LGPL-3.0-or-later, like the rest of fhhos4 (see [README.md](README.md)). The library only depends on Eigen (MPL-2.0),
-and, compiled with MPI or `ENABLE_MUMPS`, on MPI and MUMPS (CeCILL-C, compatible with the LGPL; MUMPS's own
-dependencies depend on its build: conda-forge's `mumps-mpi` brings ParMETIS, whose license forbids commercial use), not
-on the GPL dependencies of the program (GMSH, CGAL): codes under other licenses can link it, under the conditions
-of section 4 of the LGPL (in short: keep the license notices, and let the user replace the shared library).
+LGPL-3.0-or-later. The library depends on Eigen (MPL-2.0),
+and optionally on MPI and MUMPS (CeCILL-C, compatible with the LGPL; MUMPS's own
+dependencies depend on its build: conda-forge's `mumps-mpi` brings ParMETIS, whose license forbids commercial use).
