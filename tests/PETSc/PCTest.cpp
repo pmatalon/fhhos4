@@ -431,14 +431,16 @@ TEST(PETScPC, NestVectors)
 	EXPECT_EQ(nestResult.Iterations, plainResult.Iterations);
 }
 
-// -ksp_type preonly with fhhos4's FCG inside the preconditioner: the library's solve; PETSc's constant near null space
+// Two cycles per application (-pc_fhhos4_cycles 2): fewer iterations than with one; PETSc's constant near null space
 // (has_cnst), the interpolation of 1 at degree 0 on one component
-TEST(PETScPC, PreonlyAndConstantNearNullSpace)
+TEST(PETScPC, CyclesAndConstantNearNullSpace)
 {
 	PETScSystem system(0, 1, true, NearNullSpace::Constant);
-	PETScSystem::Result result = system.Solve(KSPPREONLY, "preonly_", Degrees + " -pc_fhhos4_krylov fcg -pc_fhhos4_max_it 100 -pc_fhhos4_rtol 1e-10");
+	PETScSystem::Result result = system.Solve(KSPFCG, "cycles_", Degrees + " -pc_fhhos4_cycles 2");
 	EXPECT_EQ(result.ErrorCode, PETSC_SUCCESS) << LastError;
+	EXPECT_GT(result.Reason, 0);
 	EXPECT_LE(result.Error, 1e-8);
+	EXPECT_LT(result.Iterations, system.ExpectedIterations);
 }
 
 // The operator as one AIJ matrix, its rows shuffled on each process, with the index sets of its cells and faces

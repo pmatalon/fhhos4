@@ -98,10 +98,9 @@ From its sources (gitlab.com/codeaster/src, main of 2026-10-21; checked 2026-11-
   use HPDDM with HHO (someone at EDF, 2026-11-17): the solver to beat on large cases.
 
 The adapter (2026-11-17; conda-forge's `code-aster` 18.1.8, OpenMPI, PETSc 3.25 and petsc4py: build directory
-`build-aster`, env `code-aster`): `KSP_UTIL` returns a `preonly` KSP with `-pc_type fhhos4` on Code_Aster's matrix and
-the index sets of the cells and faces of each process in the library's order (`PCFHHOS4SetIS()`, composed by
-petsc4py), with the library's own FCG to `RESI_RELA` (on the condensed residual); `-ksp_type fcg -pc_fhhos4_krylov
-none` in `OPTION_PETSC` for PETSc's FCG around one cycle instead. One process, or several with a distributed mesh
+`build-aster`, env `code-aster`): `KSP_UTIL` returns PETSc's FCG (`KSP_NORM_UNPRECONDITIONED`, to `RESI_RELA`) with
+`-pc_type fhhos4` on Code_Aster's matrix and the index sets of the cells and faces of each process in the library's
+order (`PCFHHOS4SetIS()`, composed by petsc4py). One process, or several with a distributed mesh
 (`ParallelMesh`: `readMedFile()`, `buildCube()`, then `refine()`). The library registered by
 `PetscDLLibraryRegister_fhhos4_petsc()` (ctypes). What it relies on:
 - The DoF names give the order: `getNodeAndComponentFromDOF()` without argument (all the DoFs in one call; one call per

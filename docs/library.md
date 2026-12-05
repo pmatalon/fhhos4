@@ -149,8 +149,7 @@ share `HHO_diffusion.h`: an HHO discretization on n x n squares (degrees k and l
 by rows, but seen by the assemblies as unstructured (cells and faces by global numbers, the faces of each cell, the
 cells of each face; HHO's meshes are general): no loop on rows. The Python one has its own copy. `fhhos4_solver.cpp`
 assembles the distributed blocks itself (each process also computes the other cells of its faces, for the rows of its
-faces): the library's own solve of `petsc_preconditioner.cpp` (`-ksp_type preonly -pc_fhhos4_krylov fcg`) gives its
-iterations and residuals exactly.
+faces): the system of `petsc_preconditioner.cpp`.
 
 ## The preconditioner for PETSc
 
@@ -182,7 +181,8 @@ compiled into it: moving into PETSc, `src/ksp/pc/impls`, means installing this h
 - Application (`PCApply_FHHOS4()`): `Solve(r_T, r_F, z_T, z_F)` on the parts of the vectors (`VecGetSubVector()` with
   the index sets: plain vectors, or VECNEST ones, whose `VecGetSubVector()` takes the MATNEST's index sets; also for
   the near null space; with an AIJ operator's index sets, not contiguous, a copy through a scatter each time), `z_F`
-  zero first; `Krylov::None`, `MaxIterations = 1` by default: one cycle.
+  zero first; `Krylov::None` (the Krylov method is PETSc's), `MaxIterations` = `-pc_fhhos4_cycles` (1 by default),
+  `Tolerance = 0` (never fewer cycles).
 - Options `-pc_fhhos4_*` (`PCSetFromOptions_FHHOS4()`), `PCView_FHHOS4()` (`-ksp_view`).
 - Tests: `tests/PETSc/PCTest.cpp` (`fhhos4_petsc_tests`, its own `main()`: MPI, then PETSc; `ctest -R PETScPC`, 1-4
   processes, the library loaded by `-dll_append`, as by a user's program: not linked, it composes the index sets

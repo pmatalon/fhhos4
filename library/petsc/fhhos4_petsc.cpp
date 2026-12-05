@@ -1,8 +1,9 @@
 // fhhos4's preconditioner for PETSc, PCFHHOS4 (-pc_type fhhos4): the U-AMG of the library for the uncondensed system
 // of a hybrid discretization, given as a MATNEST [[A_TT, A_TF], [A_FT, A_FF]] of AIJ blocks (the cells, then the
-// faces), or as one AIJ matrix with the index sets of its cells and faces (PCFHHOS4SetIS()). One application: one cycle (Krylov::None, MaxIterations 1), i.e. the condensation of the residual, one cycle
-// on the condensed system, and the cell unknowns. The default K-cycle is non-linear: PETSc's Krylov method must be
-// flexible (fcg, fgmres, gcr). Written in PETSc's style, on PETSc's interface for the implementations of
+// faces), or as one AIJ matrix with the index sets of its cells and faces (PCFHHOS4SetIS()). One application: the
+// condensation of the residual, -pc_fhhos4_cycles cycles (one by default; Krylov::None, the Krylov method being
+// PETSc's) on the condensed system, and the cell unknowns. The default K-cycle is non-linear: PETSc's Krylov method
+// must be flexible (fcg, fgmres, gcr). Written in PETSc's style, on PETSc's interface for the implementations of
 // preconditioners and the public header of the library, with its inference of the discretization (header-only,
 // compiled into this library), so as to move into PETSc (src/ksp/pc/impls) later.
 #include <petsc/private/pcimpl.h>
@@ -505,7 +506,6 @@ namespace
 	}
 
 	const char* const Cycles[] = { "v", "w", "k" };      // fhhos4::Cycle
-	const char* const Krylovs[] = { "none", "fcg", "gcr" }; // fhhos4::Krylov None, FCG, GCR
 	const char* const Spaces[] = { "p", "q", "inferred" }; // fhhos4::PolynomialSpace
 	const char* const Reproducibilities[] = { "none", "on-fixed-nthreads", "on-any-nthreads" }; // fhhos4::ReproducibilityMode
 
@@ -513,8 +513,7 @@ namespace
 	{
 		PC_FHHOS4* ctx = (PC_FHHOS4*)pc->data;
 		fhhos4::Solver& s = ctx->Solver;
-		PetscInt value, krylov = s.Krylov == fhhos4::Krylov::FCG ? 1 : s.Krylov == fhhos4::Krylov::GCR ? 2 : 0;
-		PetscReal tolerance;
+		PetscInt value;
 		PetscBool set;
 		PetscFunctionBegin;
 		PetscOptionsHeadBegin(PetscOptionsObject, "fhhos4 options (U-AMG for hybrid discretizations)");
@@ -537,15 +536,9 @@ namespace
 		PetscCall(PetscOptionsEList("-pc_fhhos4_cycle", "Cycle: k (non-linear: a flexible Krylov method, fcg, fgmres or gcr), v, w", "PCFHHOS4", Cycles, 3, Cycles[(int)s.Cycle], &value, &set));
 		if (set)
 			s.Cycle = (fhhos4::Cycle)value;
-		PetscCall(PetscOptionsEList("-pc_fhhos4_krylov", "fhhos4's Krylov method in each application: none (one cycle), fcg, gcr (with -ksp_type preonly)", "PCFHHOS4", Krylovs, 3, Krylovs[krylov], &value, &set));
-		if (set)
-			s.Krylov = value == 1 ? fhhos4::Krylov::FCG : value == 2 ? fhhos4::Krylov::GCR : fhhos4::Krylov::None;
-		PetscCall(PetscOptionsInt("-pc_fhhos4_max_it", "Iterations of fhhos4's Krylov method (cycles with -pc_fhhos4_krylov none)", "PCFHHOS4", s.MaxIterations, &value, &set));
+		PetscCall(PetscOptionsInt("-pc_fhhos4_cycles", "Cycles per application", "PCFHHOS4", s.MaxIterations, &value, &set));
 		if (set)
 			s.MaxIterations = (int)value;
-		PetscCall(PetscOptionsReal("-pc_fhhos4_rtol", "Relative tolerance of fhhos4's Krylov method", "PCFHHOS4", s.Tolerance, &tolerance, &set));
-		if (set)
-			s.Tolerance = tolerance;
 		PetscCall(PetscOptionsEList("-pc_fhhos4_reproducibility", "The same solution from run to run: none (the fastest), on-fixed-nthreads (on the same number of threads per process), on-any-nthreads", "PCFHHOS4", Reproducibilities, 3, Reproducibilities[(int)s.Reproducibility], &value, &set));
 		if (set)
 			s.Reproducibility = (fhhos4::ReproducibilityMode)value;
@@ -569,10 +562,7 @@ namespace
 			                                 s.PolynomialSpace == fhhos4::PolynomialSpace::Q ? "Q" : s.PolynomialSpace == fhhos4::PolynomialSpace::P ? "P" : "inferred", s.VectorComponents));
 			PetscCall(PetscViewerASCIIPrintf(viewer, "  %s-cycle%s\n", s.Cycle == fhhos4::Cycle::K ? "K" : s.Cycle == fhhos4::Cycle::V ? "V" : "W",
 			                                 s.Cycle == fhhos4::Cycle::K ? ": non-linear, the Krylov method must be flexible (fcg, fgmres, gcr)" : ""));
-			if (s.Krylov == fhhos4::Krylov::None)
-				PetscCall(PetscViewerASCIIPrintf(viewer, "  %d cycle(s) per application\n", s.MaxIterations));
-			else
-				PetscCall(PetscViewerASCIIPrintf(viewer, "  fhhos4's %s in each application: %d iterations at most, relative tolerance %g\n", s.Krylov == fhhos4::Krylov::FCG ? "FCG" : "GCR", s.MaxIterations, s.Tolerance));
+			PetscCall(PetscViewerASCIIPrintf(viewer, "  %d cycle(s) per application\n", s.MaxIterations));
 			if (s.Reproducibility != fhhos4::ReproducibilityMode::None)
 				PetscCall(PetscViewerASCIIPrintf(viewer, "  reproducibility %s: the same solution from run to run\n", Reproducibilities[(int)s.Reproducibility]));
 			if (s.IsSetUp())
@@ -604,8 +594,9 @@ namespace
 		PC_FHHOS4* ctx = new (std::nothrow) PC_FHHOS4();
 		PetscFunctionBegin;
 		PetscCheck(ctx, PetscObjectComm((PetscObject)pc), PETSC_ERR_MEM, "fhhos4: out of memory");
-		ctx->Solver.Krylov = fhhos4::Krylov::None; // one cycle per application
-		ctx->Solver.MaxIterations = 1;
+		ctx->Solver.Krylov = fhhos4::Krylov::None; // the cycles alone: the Krylov method is PETSc's
+		ctx->Solver.MaxIterations = 1;              // -pc_fhhos4_cycles
+		ctx->Solver.Tolerance = 0;                  // never stops before -pc_fhhos4_cycles cycles
 		pc->data = ctx;
 		pc->ops->setup = PCSetUp_FHHOS4;
 		pc->ops->apply = PCApply_FHHOS4;

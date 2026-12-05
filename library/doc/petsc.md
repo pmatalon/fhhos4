@@ -6,7 +6,7 @@
 uncondensed system.
 
 - [Installation](#installation)
-  - [Loading it](#loading-it)
+  - [Loading in PETSc](#loading-in-petsc)
 - [How to use](#how-to-use)
   - [The operator](#the-operator)
   - [The discretization](#the-discretization)
@@ -37,11 +37,30 @@ cmake --install build --prefix <prefix>    # lib/libfhhos4_petsc.so, lib/libfhho
 Without installing, the preconditioner is `build/lib/libfhhos4_petsc.so`. With a PETSc built without MPI: no
 `-DENABLE_MPI=ON` (nor MUMPS). The other build options: see [C++](cpp.md#install-from-source).
 
-### Loading it
+### Loading in PETSc
 
-Without recompiling, `-dll_append <prefix>/lib/libfhhos4_petsc.so` among PETSc's options (command
-line, `PETSC_OPTIONS`, `petsc4py.init()`); or link `fhhos4::petsc` and call `PetscDLLibraryRegister_fhhos4_petsc()`
-once after `PetscInitialize()` (`#include <fhhos4_petsc.h>`, which defines `PCFHHOS4`).
+PETSc must load the library before `-pc_type fhhos4` can be used.
+Two ways are possible:
+
+- **On the command line**, without recompiling your code: add the PETSc option `-dll_append` with the path of the
+  library (it also works in `PETSC_OPTIONS` or in the arguments of `petsc4py.init()`):
+
+  ```bash
+  ./my_code -dll_append <prefix>/lib/libfhhos4_petsc.so -pc_type fhhos4
+  ```
+
+- **In your code**: link to `fhhos4::petsc` (CMake: `target_link_libraries(my_code PRIVATE fhhos4::petsc)` after
+  `find_package(fhhos4 REQUIRED)`, see [C++](cpp.md#link)), then register the preconditioner once, after
+  `PetscInitialize()`:
+
+  ```cpp
+  #include <fhhos4_petsc.h>
+
+  PetscCall(PetscInitialize(&argc, &argv, nullptr, nullptr));
+  PetscCall(PetscDLLibraryRegister_fhhos4_petsc());
+  ...
+  PetscCall(PCSetType(pc, PCFHHOS4)); // or -pc_type fhhos4
+  ```
 
 ## How to use
 
@@ -91,23 +110,26 @@ otherwise.
 
 ### The Krylov method
 
-Each application is one K-cycle, a non-linear preconditioner: use a flexible method, `-ksp_type
-fcg` (symmetric), `fgmres` or `gcr`, not PETSc's default GMRES. `-ksp_view` shows the setup. PETSc's FCG tests
+> [!IMPORTANT]
+> Use a flexible Krylov method: `-ksp_type fcg` (for a symmetric matrix), `fgmres` or `gcr` (for a non-symmetric matrix). Since the default K-cycle is non-linear, non flexible methods like PETSc's default GMRES, or `cg` could cause divergence.
+
+`-ksp_view` shows the setup. PETSc's FCG tests
 the preconditioned residual by default, far from the true one on badly conditioned systems (elasticity of thin
-structures): `-ksp_norm_type unpreconditioned` for `-ksp_rtol` on $b - Ax$, as the library's own solve.
+structures): use `-ksp_norm_type unpreconditioned` for `-ksp_rtol` on $b - Ax$, as the library's own solve.
 
 ### Options
 
-| Option | Default | Parameter |
+| Option | Default | Description |
 |---|---|---|
-| `-pc_fhhos4_vector_components` | none: required if the dimension or a degree is not given; `1` otherwise | `VectorComponents` |
-| `-pc_fhhos4_dimension`, `-pc_fhhos4_face_degree`, `-pc_fhhos4_cell_degree` | inferred from the blocks (see [Inputs](system.md#inputs)) | `Dimension`, `FaceDegree`, `CellDegree` |
-| `-pc_fhhos4_polynomial_space p\|q` | inferred from the blocks | `PolynomialSpace` |
-| `-pc_fhhos4_symmetric` | from the operator | the symmetric setup |
-| `-pc_fhhos4_cycle k\|v\|w` | `k` | `Cycle` |
-| `-pc_fhhos4_krylov none\|fcg\|gcr` | `none`: one cycle | `Krylov` in each application: the whole solve of the library, with `-ksp_type preonly` |
-| `-pc_fhhos4_max_it`, `-pc_fhhos4_rtol` | `1`, `1e-8` | `MaxIterations` (cycles with `none`), `Tolerance` |
-| `-pc_fhhos4_reproducibility none\|on-fixed-nthreads\|on-any-nthreads` | `none` | `Reproducibility`: the same solution from run to run (see [Parameters](parameters.md)); in the view (`-ksp_view`) when not `none` |
-| `-pc_fhhos4_verbosity` | `0` | `Verbosity` |
+| `-pc_fhhos4_vector_components <n>` | none: required if the dimension or a degree is not given; `1` otherwise | Number of components of the unknown, interleaved in each cell and face block (see [Inputs](system.md#inputs)): `1` for a scalar unknown (diffusion), the dimension for a vector-valued one (elasticity) |
+| `-pc_fhhos4_dimension 2\|3` | inferred from the blocks | Dimension of the mesh |
+| `-pc_fhhos4_face_degree <k>` | inferred from the blocks | Degree k $\geq 0$ of the polynomials on the faces |
+| `-pc_fhhos4_cell_degree <l>` | inferred from the blocks | Degree of the polynomials in the cells: k - 1, k or k + 1 |
+| `-pc_fhhos4_polynomial_space p\|q` | inferred from the blocks | Space of the cell and face bases: <ul><li>`p`: degree at most k</li><li>`q`: degree at most k in each variable (quadrilaterals, hexahedra)</li></ul> |
+| `-pc_fhhos4_symmetric [true\|false]` | from the operator | `true`: the symmetric setup; `false`: the non-symmetric one (see [Symmetric or not](#symmetric-or-not)) |
+| `-pc_fhhos4_cycle k\|v\|w` | `k` | Multigrid cycle: <ul><li>`k`: K-cycle, each coarse level solved by a Krylov method (FCG with the symmetric setup, GCR otherwise); non-linear: PETSc's Krylov method must be flexible</li><li>`v`: V-cycle</li><li>`w`: W-cycle</li></ul> |
+| `-pc_fhhos4_cycles <n>` | `1` | Number of cycles in each application |
+| `-pc_fhhos4_reproducibility none\|on-fixed-nthreads\|on-any-nthreads` | `none` | The same solution, bit for bit, from run to run (see [Parameters](parameters.md)): <ul><li>`none`: no guarantee, the fastest</li><li>`on-fixed-nthreads`: on the same number of threads per process</li><li>`on-any-nthreads`: whatever the number of threads</li></ul> Shown by `-ksp_view` when not `none` |
+| `-pc_fhhos4_verbosity 0\|1\|2` | `0` | fhhos4's printouts: <ul><li>`0`: silent</li><li>`1`: one line per setup and per application</li><li>`2`: all messages</li></ul> |
 
 The other parameters keep the library's defaults.

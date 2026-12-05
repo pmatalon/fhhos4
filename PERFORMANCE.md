@@ -3087,3 +3087,22 @@ on several processes too: the accuracy of a condition number of 3.5e9).
 - The index sets instead of the MATNEST and its `PCPYTHON` (one process, 8 threads): the same times within the noise
   (cube 2.34 -> 2.39 s, plate 5.25 -> 5.52 s), less memory (plate 2.80 -> 2.54 GB: the extracted blocks freed after
   the setup).
+
+### PETSc
+
+The default of the preconditioner (2026-12-05): one K-cycle per application (`-pc_fhhos4_krylov none`), against one
+iteration of the library's FCG preconditioned by the cycle (`-pc_fhhos4_krylov fcg -pc_fhhos4_max_it 1`), inside
+PETSc's FCG (`KSP_NORM_UNPRECONDITIONED`, 1e-8). `examples/petsc_preconditioner.cpp` (2D, 512 x 512 squares, k = l),
+build `build-python-petsc`, 2 processes x 1 thread, on mains power, best of 3. With the cells eliminated exactly, the
+FCG iteration from zero only scales the cycle's face correction by its optimal step, which PETSc's FCG computes anyway:
+the same iterations (the residuals differ from the third digit), plus a product by the condensed matrix and its
+reductions per application.
+
+| k | Iterations (both) | `KSPSolve`: one cycle, FCG(1) | `PCApply`: one cycle, FCG(1) |
+|---|---|---|---|
+| 1 | 13 | 2.12 s, 2.25 s (x0.94) | 1.63 s, 1.77 s (x0.92) |
+| 2 | 15 | 3.81 s, 4.09 s (x0.93) | 2.70 s, 3.02 s (x0.90) |
+
+Ratios: the time of one cycle over that of FCG(1) (below 1: one cycle faster). One cycle stays the default. The
+options `-pc_fhhos4_krylov` and `-pc_fhhos4_rtol` removed since, `-pc_fhhos4_max_it` renamed `-pc_fhhos4_cycles`:
+the Krylov method is PETSc's.
