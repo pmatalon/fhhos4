@@ -3,3 +3,8 @@ c_stdlib:
   - sysroot
 c_stdlib_version:
   - "2.17"
+# Without MPI (the default package), with MPICH, with Open MPI
+mpi:
+  - nompi
+  - mpich
+  - openmpi

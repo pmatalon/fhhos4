@@ -27,15 +27,21 @@ The library alone (`conda/recipe/recipe.yaml`, rattler-build v1 recipe; `rattler
 conda-forge --experimental`, ~1 min; rattler-build is in the conda env `rattler`, not `fhhos4`).
 - `ENABLE_PROGRAM=OFF`, LGPL (`license_file`: `COPYING.LESSER` and `COPYING`, the LGPL needs both). The program is not
   packaged: the name `fhhos4` is the library's, the clients install it.
+- Three builds, conda-forge's convention for MPI packages (`variants.yaml`: `mpi`): `nompi` (the default: build number
+  + 100, so conda prefers it), `mpich` and `openmpi` (`ENABLE_MPI`, MUMPS from `mumps-mpi`; MPI and MUMPS come in the
+  run dependencies through their `run_exports`). The build string starts with `nompi_`, `mpi_mpich_` or
+  `mpi_openmpi_`, which users select (`fhhos4=*=mpi_mpich_*`). `run_exports` also pins a client to the same build:
+  `fhhos4::Solver` has members only with MPI, and `MPI_Comm` differs between MPICH and Open MPI.
 - Run dependencies: Eigen >= 3.4 (ADR-0013) and the compiler's runtime (`libstdcxx`, `libgcc`; the overlinking warning
   on `libgomp` is normal on conda-forge). `run_exports` pinned to major.minor, the SOVERSION.
-- Linux and macOS (`llvm-openmp` on osx: OpenMP with clang). conda-forge's CI builds and tests the package on osx-64,
-  the release job `library-macos` the library on Apple Silicon. Not Windows: MSVC needs changes in the sources
+- Linux and macOS (`llvm-openmp` on osx: OpenMP with clang). conda-forge's CI builds and tests the package natively on
+  linux-64, linux-aarch64, osx-64 and osx-arm64 (`conda-forge.yml`: `provider`). Not Windows: MSVC needs changes in the sources
   (`FHHOS4_API` is a GCC attribute, `reduction(min:...)` needs OpenMP 3.1, `__builtin_prefetch`).
 - Its tests: `conda/recipe/test`, a CMake client (version, a solve on a lowest-order hybrid system), compiled as is,
   with `-march=native` (a client with other alignment settings than conda-forge's baseline) and with Eigen 3.4.
 - The source is the clone (`path: ../..`, without the gitignored files). The version is read from `project()` with
-  `load_from_file` (rattler-build `--experimental`). `variants.yaml`: local builds only.
+  `load_from_file` (rattler-build `--experimental`). `variants.yaml`: local builds only (the feedstock has its own,
+`mpi` alone, the versions from conda-forge's pinning); a local build makes the three builds (~5 min).
 
 ## conda-forge
 

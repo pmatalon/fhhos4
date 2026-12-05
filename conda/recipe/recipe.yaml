@@ -1,11 +1,16 @@
 # Conda recipe of the library fhhos4 (rattler-build, v1 format): the package fhhos4, the library alone
-# (ENABLE_PROGRAM=OFF), which only needs Eigen. The program is not packaged.
+# (ENABLE_PROGRAM=OFF), which only needs Eigen. The program is not packaged. Three builds (variants.yaml: mpi): nompi
+# (Eigen only, the default), mpich and openmpi (ENABLE_MPI, with MUMPS), as conda-forge's MPI packages.
 # Local build, from this clone: rattler-build build -r conda/recipe -c conda-forge --experimental (README_library.md).
 # For conda-forge (staged-recipes, then the feedstock): the version written out, and the archive of the release tag as
 # source (url and sha256 below).
 context:
   # The version of project() in CMakeLists.txt, its only place (load_from_file: --experimental)
   version: ${{ (load_from_file("../../CMakeLists.txt") | split("project(fhhos4 VERSION ") | list)[1] | split(" ") | first }}
+  build_base: 0
+  # nompi preferred: installed unless a build with MPI is asked for (fhhos4=*=mpi_mpich_*)
+  build: ${{ build_base if mpi != 'nompi' else build_base + 100 }}
+  mpi_prefix: ${{ 'mpi_' + mpi if mpi != 'nompi' else 'nompi' }}
 
 package:
   name: fhhos4
@@ -17,11 +22,12 @@ source:
   # sha256: <sha256sum of the archive>
 
 build:
-  number: 0
+  number: ${{ build }}
+  string: ${{ mpi_prefix }}_h${{ hash }}_${{ build }}
   # Windows (MSVC) not tested
   skip: win
   script:
-    - cmake -S . -B build-library -G Ninja ${CMAKE_ARGS} -DCMAKE_BUILD_TYPE=Release -DENABLE_PROGRAM=OFF
+    - cmake -S . -B build-library -G Ninja ${CMAKE_ARGS} -DCMAKE_BUILD_TYPE=Release -DENABLE_PROGRAM=OFF -DENABLE_MPI=${{ 'OFF' if mpi == 'nompi' else 'ON' }}
     - cmake --build build-library
     - cmake --install build-library --component library
 
@@ -36,6 +42,10 @@ requirements:
     # OpenMP: libgomp comes with gcc on Linux, llvm-openmp is needed with clang on macOS
     - if: osx
       then: llvm-openmp
+    - if: mpi != 'nompi'
+      then:
+        - ${{ mpi }}
+        - mumps-mpi
   run:
     # Eigen objects cross the interface of the library: their memory layout is the same in Eigen 3.4 and 5.x, whatever
     # the alignment settings (fhhos4::Solver's constructor checks it)
@@ -43,6 +53,8 @@ requirements:
   run_exports:
     # Binary compatibility within a minor version only (SOVERSION major.minor)
     - ${{ pin_subpackage('fhhos4', upper_bound='x.x') }}
+    # The same build: fhhos4::Solver has members only with MPI, and MPI_Comm differs between MPICH and Open MPI
+    - fhhos4 * ${{ mpi_prefix }}_*
 
 tests:
   - package_contents:

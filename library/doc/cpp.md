@@ -61,12 +61,16 @@ Build options (`cmake -D<OPTION>=<value>`):
 
 The library of the latest release, without the program.
 
-From [conda-forge](https://anaconda.org/conda-forge/fhhos4), on Linux (x86_64) and macOS (Intel), in shared memory
-(OpenMP):
+From [conda-forge](https://anaconda.org/conda-forge/fhhos4), on Linux (x86_64, aarch64) and macOS (Intel, Apple
+Silicon):
 
 ```bash
-conda install -c conda-forge fhhos4
+conda install -c conda-forge fhhos4                     # shared memory only: needs only Eigen
+conda install -c conda-forge "fhhos4=*=mpi_mpich_*"     # with MPI (MPICH) and MUMPS
+conda install -c conda-forge "fhhos4=*=mpi_openmpi_*"   # with MPI (Open MPI) and MUMPS
 ```
+
+With MPI, conda-forge's MUMPS brings ParMETIS (see the license in [the library](../../README_library.md#license)).
 
 From Spack:
 
