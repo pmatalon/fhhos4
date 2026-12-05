@@ -2166,3 +2166,55 @@ TEST(UAMGLibrary, SingularNearNullSpace)
 		EXPECT_NE(std::string(e.what()).find("near null space functions are not in the kernel"), std::string::npos) << e.what();
 	}
 }
+
+// PermuteInDownwindOrder: the levels permuted in their downwind order (convection-dominated: asymmetry 0.9) instead of
+// sweeping in it, the finest and the h-levels in CSR (FaceDegree 0: their prolongations permuted on both sides), and
+// the finest in block CSR over a p-level in CSR over h-levels (FaceDegree 1: the transfers to the p-level by positions),
+// with the sequential and the hybrid smoothers: the same iterations and solution, to rounding
+TEST(UAMGLibrary, PermuteInDownwindOrder)
+{
+	HybridSystem system = NonsymmetricSystem(64, 0.9);
+	Blocks degree0{ system.A_TT, system.A_TF, system.A_FT, system.A_FF };
+	Eigen::MatrixXd one = Eigen::MatrixXd::Identity(1, 1), firstFaceFunction(1, 2), faceFunctions(2, 2);
+	firstFaceFunction << 1, 0;
+	faceFunctions << 1, 0, 0, 2;
+	for (int faceDegree : { 0, 1 })
+	for (bool hybrid : { false, true })
+	{
+		Blocks blocks = faceDegree == 0 ? degree0 : Kron(degree0, one, firstFaceFunction, faceFunctions);
+		Eigen::VectorXd b_T = Eigen::VectorXd::Random(blocks.A_TT.rows()), b_F = Eigen::VectorXd::Random(blocks.A_FF.rows());
+		std::string label = "faces of degree " + std::to_string(faceDegree) + (hybrid ? ", hybrid" : ", sequential");
+		int iterations[2];
+		Eigen::VectorXd solutions[2];
+		for (bool permute : { false, true })
+		{
+			fhhos4::Solver uamg = ToySolver();
+			uamg.FaceDegree = faceDegree;
+			if (hybrid)
+			{
+				uamg.PreSmoother = fhhos4::Smoother::HybridBlockGaussSeidel;
+				uamg.PostSmoother = fhhos4::Smoother::HybridBackwardBlockGaussSeidel;
+				uamg.Threads = 4;
+			}
+			uamg.PermuteInDownwindOrder = permute;
+			uamg.Verbosity = 2; // prints the downwind order
+			::testing::internal::CaptureStdout();
+			uamg.SetupNonSym(blocks.A_TT, blocks.A_TF, blocks.A_FT, blocks.A_FF, Constants(system.CellInterpOfOne, blocks.A_TT.rows()), Constants(system.FaceInterpOfOne, blocks.A_FF.rows()));
+			Eigen::VectorXd x_T(blocks.A_TT.rows()), x_F = Eigen::VectorXd::Zero(blocks.A_FF.rows());
+			fhhos4::Result result = uamg.Solve(b_T, b_F, x_T, x_F);
+			std::string output = ::testing::internal::GetCapturedStdout();
+			int nPermuted = 0;
+			for (size_t p = output.find("permuted in this order"); p != std::string::npos; p = output.find("permuted in this order", p + 1))
+				nPermuted++;
+			if (permute)
+				EXPECT_GE(nPermuted, 2) << label; // the finest and a coarse level at least
+			else
+				EXPECT_EQ(nPermuted, 0) << label;
+			EXPECT_TRUE(result.Converged) << label;
+			iterations[permute] = result.Iterations;
+			solutions[permute] = x_F;
+		}
+		EXPECT_EQ(iterations[true], iterations[false]) << label;
+		EXPECT_LT((solutions[true] - solutions[false]).norm() / solutions[false].norm(), 1e-8) << label;
+	}
+}

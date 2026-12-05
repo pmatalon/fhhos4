@@ -44,6 +44,9 @@ public:
 	// If set, every sweep (forward or backward, pre- or post-smoothing) processes the rows in this order: the downwind
 	// order of a convection-dominated matrix (DownwindOrder()), which all the sweeps then follow
 	const vector<BigNumber>* SweepOrder = nullptr;
+	// The rows are numbered in the order of the sweeps (the matrix permuted in the downwind order: see
+	// Level::BlockPermutation): every sweep is forward, the backward ones included
+	bool ForwardSweepsOnly = false;
 
 	GaussSeidel() : GaussSeidel(Direction::Forward) {}
 
@@ -348,6 +351,11 @@ private:
 	template <typename T>
 	void BackwardSweep(const VectorOf<T>& givenB, VectorOf<T>& x, bool& xEquals0, IterationResult& result)
 	{
+		if (ForwardSweepsOnly)
+		{
+			ForwardSweep(givenB, x, xEquals0, result);
+			return;
+		}
 		const SparseMatrixOf<T>& A = MatrixOf<T>();
 		VectorOf<T> distributedRhs;
 		const VectorOf<T>& b = SweepRhs(givenB, x, xEquals0, distributedRhs, DistributedOf<T>(), &_l1Terms);
@@ -404,6 +412,11 @@ private:
 	template <typename T>
 	void BackwardSweepAndComputeResidualOrAx(const VectorOf<T>& b, VectorOf<T>& x, bool& xEquals0, bool computeResidual, bool computeAx, VectorOf<T>& residual, VectorOf<T>& Ax, IterationResult& result)
 	{
+		if (ForwardSweepsOnly)
+		{
+			ForwardSweepAndComputeResidualOrAx(b, x, xEquals0, computeAx, residual, Ax, result);
+			return;
+		}
 		const SparseMatrixOf<T>& A = MatrixOf<T>();
 
 		if (!xEquals0)

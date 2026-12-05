@@ -27,6 +27,9 @@ public:
 	// If set, every sweep (forward or backward, pre- or post-smoothing) processes the block rows in this order: the
 	// downwind order of a convection-dominated matrix (DownwindOrder()), which all the sweeps then follow
 	const vector<BigNumber>* SweepOrder = nullptr;
+	// The block rows are numbered in the order of the sweeps (the matrix permuted in the downwind order: see
+	// Level::BlockPermutation): every sweep is forward, the backward ones included
+	bool ForwardSweepsOnly = false;
 
 	BlockGaussSeidel(int blockSize, Direction direction, bool hybrid, double l1Theta = 0)
 	{
@@ -317,6 +320,7 @@ private:
 	template <typename T>
 	void Sweep(const VectorOf<T>& givenB, VectorOf<T>& x, bool backward, bool xEquals0)
 	{
+		backward = backward && !ForwardSweepsOnly;
 		VectorOf<T> distributedRhs;
 		const VectorOf<T>& b = SweepRhs(givenB, x, xEquals0, distributedRhs, DistributedOf<T>(), &_l1Terms);
 		BigNumber n = Rows<T>();
@@ -361,6 +365,7 @@ private:
 	template <typename T>
 	void HybridSweep(const VectorOf<T>& givenB, VectorOf<T>& x, bool backward, bool xEquals0)
 	{
+		backward = backward && !ForwardSweepsOnly;
 		if (!Chunks().Parallel())
 		{
 			Sweep(givenB, x, backward, xEquals0);

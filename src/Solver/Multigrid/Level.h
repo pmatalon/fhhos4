@@ -27,6 +27,12 @@ public:
 	// Null otherwise.
 	const BlockSparseMatrix<double>* BlockOperator = nullptr;
 	const BlockSparseMatrix<float>* SingleBlockOperator = nullptr;
+	// A level in single precision whose matrices of the cycle (operator, smoothers, transfers, vectors) are permuted
+	// (U-AMG: in the downwind order, UncondensedAMG::PermuteInDownwindOrder): their block I, of BlockPermutationSize
+	// rows, is the block (*BlockPermutation)[I] of the level in the numbering of the setup (on the finest level, that of
+	// the matrix of the solver, OperatorMatrix). Null otherwise.
+	const vector<BigNumber>* BlockPermutation = nullptr;
+	int BlockPermutationSize = 1;
 	bool OneKCycleIteration = false; // K-cycle: never a second Krylov iteration on this level (Multigrid::KCycleMinimumOperatorReduction)
 	bool UseGalerkinOperator = false;
 private:

@@ -93,6 +93,13 @@ public:
 	// Set by UncondensedAMG: with a non-symmetric matrix, the Gauss-Seidel smoothers follow the downwind order of the
 	// operator (DownwindOrder()), in the pre- and post-smoothing
 	bool DownwindOrdering = true;
+	// Set by UncondensedAMG: with a downwind order, a level in single precision on one process has the matrices of its
+	// cycle permuted in that order (Level::BlockPermutation) instead of sweeping in it: its operator (the finest level
+	// and the p-levels: their copy in float, permuted in the same copy; the h-levels: in place), its transfers (the rows
+	// of its prolongation, the columns of the finer level's: SetCoarserPermutation()); its smoothers sweep forward in
+	// their natural order (Smoother::SetForwardSweepsOnly()). The setup (the coarsening, the coarser operators) reads
+	// the matrices in its own numbering, before they are permuted.
+	bool PermuteInDownwindOrder = false;
 
 	// Set by UncondensedAMG, to skip the computations that the chosen options don't use:
 	// - the blocks A_F_F of the coarse levels, computed at each coarsening step, and the fine one (may be null);
@@ -203,6 +210,8 @@ public:
 	{
 		return _faceBlockSize;
 	}
+
+	virtual void SetCoarserPermutation(const vector<BigNumber>* coarserPermutation) = 0; // see UncondensedLevelOf
 
 	// Mixed precision: the levels in single precision (UncondensedLevelOf<float>) run the flat coarsening passes with the
 	// chained coarsening prolongations (and, checked by UncondensedAMG, the Galerkin operators, the p-levels before the
@@ -333,9 +342,14 @@ private:
 	// The blocks of a p-coarse level (SetupOperatorByBlockExtraction()), and its operator on one process (in double, the
 	// input of the setup of the coarser levels; in single precision, also rounded: the operator of the cycle)
 	SparseMatrix _extractedA, _extractedA_T_T, _extractedA_T_F, _extractedA_F_F, _extractedA_F_T;
-	FloatSparseMatrix _singleExtractedA;
+	// A level in single precision on one process in CSR with an operator in double (the finest, the p-levels): the
+	// operator of its cycle, its copy in float (OnStartSetup())
+	FloatSparseMatrix _singleOperator;
 	BlockSparseMatrix<T> _blockOperator; // the operator of the cycle in block CSR (BlockCSRStorage)
 	vector<BigNumber> _downwindOrder; // non-symmetric matrix: the order of the faces in the sweeps of the smoothers
+	// The transfers to a p-level, if this level or the p-level is permuted (Level::BlockPermutation): the position on the
+	// p-level of the face at the position i of this level (SetCoarserPermutation()). Empty: the same position.
+	vector<BigNumber> _pLevelPositions;
 	// On several processes (see FaceMap): the faces of A_T_Fc (the FaceMap of the coarser level), the coarse operator
 	// (that of the coarser level, in precision T), and the operator of a p-coarse level (in double, the input of the
 	// setup of the coarser levels; in single precision, also rounded: the operator of the cycle)
@@ -1463,15 +1477,7 @@ public:
 		if (FaceNearNullSpace && ComputeCoarseA_F_F)
 			Utils::FatalError("UncondensedAMG: the options that need the block A_F_F are not available with near null space functions beyond the constants.");
 		_extractedA = ExtractCoarseMatrix(*fine->OperatorMatrix, nFaces, nFaces, fineFaceBlockSize, fineFaceBlockSize, this->_faceBlockSize, this->_faceBlockSize, FaceNearNullSpace, FaceNearNullSpace);
-		this->OperatorMatrix = &_extractedA;
-		if constexpr (std::is_same_v<T, float>)
-		{
-			if (!UsesBlockCSR()) // otherwise in block CSR (OnStartSetup())
-			{
-				_singleExtractedA = SparseMatrixOps::Cast<float>(_extractedA);
-				this->SingleOperatorMatrix = &_singleExtractedA;
-			}
-		}
+		this->OperatorMatrix = &_extractedA; // in single precision, the operator of the cycle made by OnStartSetup()
 		// HarmonicExtensionOrInject: no A_T_T (UsesCellBlocks())
 		if (UsesCellBlocks())
 			_extractedA_T_T = ExtractCoarseMatrix(*fine->A_T_T, nElems, nElems, fineCellBlockSize, fineCellBlockSize, this->_cellBlockSize, this->_cellBlockSize, CellNearNullSpace, CellNearNullSpace, Symmetric);
@@ -1927,16 +1933,75 @@ public:
 		}
 		Utils::Log() << endl;
 		SetupDownwindOrder();
+		const vector<BigNumber>* permutation = this->BlockPermutation;
+
+		// The levels in single precision on one process, in CSR (in block CSR: below): the operator of the cycle, a copy
+		// in float of the operator in double (the finest level: the solver's; a p-level: extracted from the finer one),
+		// permuted in the same copy; on an h-level, which has no other, its operator (the finer level's Ac) permuted in
+		// place (its coarsening, which read it, is done)
+		if constexpr (std::is_same_v<T, float>)
+		{
+			if (!this->IsDistributed() && !UsesBlockCSR())
+			{
+				if (this->OperatorMatrix)
+				{
+					_singleOperator = permutation ? SparseMatrixOps::Permuted<float>(*this->OperatorMatrix, permutation, _faceBlockSize, permutation, _faceBlockSize) : SparseMatrixOps::Cast<float>(*this->OperatorMatrix);
+					this->SingleOperatorMatrix = &_singleOperator;
+				}
+				else if (permutation)
+				{
+					FloatSparseMatrix& A = dynamic_cast<UncondensedLevelOf<float>&>(*this->FinerLevel).Ac;
+					A = SparseMatrixOps::Permuted<float>(A, permutation, _faceBlockSize, permutation, _faceBlockSize);
+				}
+			}
+		}
 
 		// The operator of the cycle in block CSR, from the operator in double (that of the setup), or from the one in
 		// single precision on the h-levels in single precision (which have no other); on several processes, their Diag
 		if (UsesBlockCSR() && !this->IsCoarsestLevel())
 		{
 			if (this->OperatorMatrix)
-				_blockOperator = BlockSparseMatrix<T>::FromCSR(*this->OperatorMatrix, _faceBlockSize);
+				_blockOperator = BlockSparseMatrix<T>::FromCSR(*this->OperatorMatrix, _faceBlockSize, permutation);
 			else
-				_blockOperator = BlockSparseMatrix<T>::FromCSR(*this->SingleOperatorMatrix, _faceBlockSize);
+				_blockOperator = BlockSparseMatrix<T>::FromCSR(*this->SingleOperatorMatrix, _faceBlockSize, permutation);
 			this->template BlockOperatorOf<T>() = &_blockOperator;
+		}
+
+		// Permuted: the rows of the prolongation to an h-level (of the first prolongation of the passes), whose
+		// restriction is the transpose (SetupRestriction()); the transfers to a p-level follow it (_pLevelPositions)
+		if (permutation && this->CoarserLevel->ComesFrom != CoarseningType::P)
+		{
+			SparseMatrixOf<T>& P = _passP.empty() ? Prolongation() : _passP[0];
+			P = SparseMatrixOps::Permuted<T>(P, permutation, _faceBlockSize, nullptr, 0);
+		}
+		// The coarse side of the transfers of the finer level, set up before this level's order
+		if (!this->IsFinestLevel())
+			dynamic_cast<UncondensedLevel&>(*this->FinerLevel).SetCoarserPermutation(permutation);
+	}
+
+	// Called by the coarser level once its order is set (OnStartSetup()), with its permutation (Level::BlockPermutation;
+	// null: none): the coarse side of the transfers of this level in its numbering. To an h-level: the columns of the
+	// prolongation (of the last pass) and the rows of the restriction; to a p-level: the positions of the faces there.
+	void SetCoarserPermutation(const vector<BigNumber>* coarserPermutation) override
+	{
+		if (this->CoarserLevel->ComesFrom == CoarseningType::P)
+		{
+			_pLevelPositions.clear();
+			if (!this->BlockPermutation && !coarserPermutation)
+				return;
+			vector<BigNumber> coarserPosition = coarserPermutation ? SparseMatrixOps::Positions(*coarserPermutation) : vector<BigNumber>();
+			BigNumber nFaces = this->NUnknowns() / _faceBlockSize;
+			_pLevelPositions.resize(nFaces);
+			for (BigNumber i = 0; i < nFaces; i++)
+				_pLevelPositions[i] = coarserPermutation ? coarserPosition[FaceAt(i)] : FaceAt(i);
+		}
+		else if (coarserPermutation)
+		{
+			int coarseFaceBlockSize = dynamic_cast<UncondensedLevel&>(*this->CoarserLevel).FaceBlockSize();
+			SparseMatrixOf<T>& P = _passP.empty() ? Prolongation() : _passP.back();
+			P = SparseMatrixOps::Permuted<T>(P, nullptr, 0, coarserPermutation, coarseFaceBlockSize);
+			SparseMatrixOf<T>& R = _passR.empty() ? Restriction() : _passR.back();
+			R = SparseMatrixOps::Permuted<T>(R, coarserPermutation, coarseFaceBlockSize, nullptr, 0);
 		}
 	}
 
@@ -1960,13 +2025,38 @@ public:
 			_downwindOrder = DownwindOrder(*this->SingleOperatorMatrix, _faceBlockSize, FaceInterpOfOne, _strongCouplingThreshold, nOneSided, nCycleBreaks);
 		Utils::Log() << "\t\tDownwind order      : ";
 		if (_downwindOrder.empty())
-			Utils::Log() << "none (no one-sided coupling): natural order" << endl;
-		else
 		{
-			Utils::Log() << nOneSided << " one-sided couplings, " << nCycleBreaks << " cycles broken" << endl;
-			this->PreSmoother->SetSweepOrder(&_downwindOrder);
-			this->PostSmoother->SetSweepOrder(&_downwindOrder);
+			Utils::Log() << "none (no one-sided coupling): natural order" << endl;
+			return;
 		}
+		Utils::Log() << nOneSided << " one-sided couplings, " << nCycleBreaks << " cycles broken";
+		bool permute = PermuteInDownwindOrder && std::is_same_v<T, float> && !this->IsDistributed();
+		if (permute)
+		{
+			Utils::Log() << ", the matrices of the cycle permuted in this order" << endl;
+			this->BlockPermutation = &_downwindOrder;
+			this->BlockPermutationSize = _faceBlockSize;
+			this->PreSmoother->SetForwardSweepsOnly();
+			this->PostSmoother->SetForwardSweepsOnly();
+			return;
+		}
+		if (PermuteInDownwindOrder)
+			Utils::Log() << ", not permuted (" << (this->IsDistributed() ? "on several processes" : "in double precision") << ")";
+		Utils::Log() << endl;
+		this->PreSmoother->SetSweepOrder(&_downwindOrder);
+		this->PostSmoother->SetSweepOrder(&_downwindOrder);
+	}
+
+	// The face at the position i of this level, in the numbering of the setup (that of the near null space functions),
+	// and its position on the coarser p-level
+	BigNumber FaceAt(BigNumber i) const
+	{
+		return this->BlockPermutation ? (*this->BlockPermutation)[i] : i;
+	}
+
+	BigNumber PLevelPosition(BigNumber i) const
+	{
+		return _pLevelPositions.empty() ? i : _pLevelPositions[i];
 	}
 
 	void SetupProlongation() override
@@ -2114,11 +2204,11 @@ private:
 				// The coarse coefficients are those of the near null space functions, on the first DoFs of each face
 				int nFunctionDoFs = coarseLevel->FaceNearNullSpaceDoFs;
 				for (BigNumber i = 0; i < nFaces; i++)
-					vectorOnThisLevel.segment(i*nHigherDegreeUnknowns, nFunctionDoFs) = functions->middleRows(i*nFunctionDoFs, nFunctionDoFs).template cast<T>() * vectorOnTheCoarserLevel.segment(i*nLowerDegreeUnknowns, nLowerDegreeUnknowns);
+					vectorOnThisLevel.segment(i*nHigherDegreeUnknowns, nFunctionDoFs) = functions->middleRows(FaceAt(i)*nFunctionDoFs, nFunctionDoFs).template cast<T>() * vectorOnTheCoarserLevel.segment(PLevelPosition(i)*nLowerDegreeUnknowns, nLowerDegreeUnknowns);
 				return;
 			}
 			for (BigNumber i = 0; i < nFaces; i++)
-				vectorOnThisLevel.segment(i*nHigherDegreeUnknowns, nLowerDegreeUnknowns) = vectorOnTheCoarserLevel.segment(i*nLowerDegreeUnknowns, nLowerDegreeUnknowns);
+				vectorOnThisLevel.segment(i*nHigherDegreeUnknowns, nLowerDegreeUnknowns) = vectorOnTheCoarserLevel.segment(PLevelPosition(i)*nLowerDegreeUnknowns, nLowerDegreeUnknowns);
 		}
 		else if (!_passP.empty())
 		{
@@ -2156,13 +2246,13 @@ private:
 				VectorOf<T> faceValues(nFunctionDoFs);
 				for (BigNumber i = 0; i < nFaces; i++)
 				{
-					faceValues.noalias() = functions->middleRows(i*nFunctionDoFs, nFunctionDoFs).template cast<T>() * e.segment(i*nLowerDegreeUnknowns, nLowerDegreeUnknowns);
+					faceValues.noalias() = functions->middleRows(FaceAt(i)*nFunctionDoFs, nFunctionDoFs).template cast<T>() * e.segment(PLevelPosition(i)*nLowerDegreeUnknowns, nLowerDegreeUnknowns);
 					x.segment(i*nHigherDegreeUnknowns, nFunctionDoFs) += faceValues;
 				}
 				return;
 			}
 			for (BigNumber i = 0; i < nFaces; i++)
-				x.segment(i*nHigherDegreeUnknowns, nLowerDegreeUnknowns) += e.segment(i*nLowerDegreeUnknowns, nLowerDegreeUnknowns);
+				x.segment(i*nHigherDegreeUnknowns, nLowerDegreeUnknowns) += e.segment(PLevelPosition(i)*nLowerDegreeUnknowns, nLowerDegreeUnknowns);
 		}
 		else if (!_passP.empty())
 		{
@@ -2198,11 +2288,11 @@ private:
 				// The transpose of the prolongation
 				int nFunctionDoFs = coarseLevel->FaceNearNullSpaceDoFs;
 				for (BigNumber i = 0; i < nFaces; i++)
-					vectorOnTheCoarserLevel.segment(i*nLowerDegreeUnknowns, nLowerDegreeUnknowns) = functions->middleRows(i*nFunctionDoFs, nFunctionDoFs).transpose().template cast<T>() * vectorOnThisLevel.segment(i*nHigherDegreeUnknowns, nFunctionDoFs);
+					vectorOnTheCoarserLevel.segment(PLevelPosition(i)*nLowerDegreeUnknowns, nLowerDegreeUnknowns) = functions->middleRows(FaceAt(i)*nFunctionDoFs, nFunctionDoFs).transpose().template cast<T>() * vectorOnThisLevel.segment(i*nHigherDegreeUnknowns, nFunctionDoFs);
 				return;
 			}
 			for (BigNumber i = 0; i < nFaces; i++)
-				vectorOnTheCoarserLevel.segment(i*nLowerDegreeUnknowns, nLowerDegreeUnknowns) = vectorOnThisLevel.segment(i*nHigherDegreeUnknowns, nLowerDegreeUnknowns);
+				vectorOnTheCoarserLevel.segment(PLevelPosition(i)*nLowerDegreeUnknowns, nLowerDegreeUnknowns) = vectorOnThisLevel.segment(i*nHigherDegreeUnknowns, nLowerDegreeUnknowns);
 		}
 		else if (!_passR.empty())
 		{

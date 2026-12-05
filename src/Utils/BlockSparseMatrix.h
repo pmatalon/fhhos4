@@ -4,6 +4,7 @@
 #include <vector>
 #include "Types.h"
 #include "Parallelism.h"
+#include "SparseMatrixOps.h"
 #include "Utils.h"
 using namespace std;
 
@@ -65,22 +66,24 @@ public:
 		return max;
 	}
 
-	// From the CSR matrix A (of any precision) whose rows and columns are grouped in blocks of blockSize DoFs
+	// From the CSR matrix A (of any precision) whose rows and columns are grouped in blocks of blockSize DoFs; permuted in
+	// the same copy if order is not null (see the other FromCSR())
 	template <typename S>
-	static BlockSparseMatrix FromCSR(const SparseMatrixOf<S>& A, int blockSize)
+	static BlockSparseMatrix FromCSR(const SparseMatrixOf<S>& A, int blockSize, const vector<BigNumber>* order = nullptr)
 	{
 		vector<SparseMatrixIndex> blockStart(A.rows() / blockSize + 1);
 		for (size_t I = 0; I < blockStart.size(); I++)
 			blockStart[I] = I * blockSize;
-		BlockSparseMatrix M = FromCSR(A, std::move(blockStart));
+		BlockSparseMatrix M = FromCSR(A, std::move(blockStart), order);
 		M.BlockSize = blockSize; // also without blocks (on several processes, a process that owns no rows)
 		return M;
 	}
 
 	// From the CSR matrix A (of any precision) whose rows and columns are grouped in the blocks starting at blockStart.
-	// In parallel, by block rows.
+	// If order is not null (blocks of the same size), its blocks permuted: the block row I is the block row order[I] of A,
+	// the block column J its block column order[J]. In parallel, by block rows.
 	template <typename S>
-	static BlockSparseMatrix FromCSR(const SparseMatrixOf<S>& A, vector<SparseMatrixIndex> blockStart)
+	static BlockSparseMatrix FromCSR(const SparseMatrixOf<S>& A, vector<SparseMatrixIndex> blockStart, const vector<BigNumber>* order = nullptr)
 	{
 		assert(A.rows() == A.cols() && blockStart.back() == A.rows());
 		BlockSparseMatrix M;
@@ -92,6 +95,10 @@ public:
 				M.BlockSize = 0;
 		if (M.MaxSize() > MaxBlockSize)
 			Utils::FatalError("The block CSR storage supports blocks of at most " + to_string(MaxBlockSize) + " DoFs.");
+		if (order && M.BlockSize == 0 && nb > 0)
+			Utils::FatalError("BlockSparseMatrix: a permutation requires blocks of the same size.");
+		vector<BigNumber> position = order ? SparseMatrixOps::Positions(*order) : vector<BigNumber>(); // of each block of A in M
+		auto source = [&](BigNumber I) { return order ? (*order)[I] : I; }; // the block row of A
 		// The block of each column (variable sizes)
 		vector<SparseMatrixIndex> blockOf;
 		if (M.BlockSize == 0)
@@ -109,16 +116,21 @@ public:
 		auto blockCols = [&](BigNumber I, vector<SparseMatrixIndex>& cols, vector<SparseMatrixIndex>& row, vector<SparseMatrixIndex>& merged)
 		{
 			cols.clear();
-			for (SparseMatrixIndex i = M.BlockStart[I]; i < M.BlockStart[I + 1]; i++)
+			BigNumber first = M.BlockStart[source(I)];
+			for (SparseMatrixIndex i = first; i < M.BlockStart[source(I) + 1]; i++)
 			{
 				row.clear();
 				for (typename SparseMatrixOf<S>::InnerIterator it(A, i); it; ++it)
 				{
 					SparseMatrixIndex J = block(it.col());
+					if (order)
+						J = (SparseMatrixIndex)position[J];
 					if (row.empty() || row.back() != J)
 						row.push_back(J);
 				}
-				if (i == M.BlockStart[I])
+				if (order)
+					sort(row.begin(), row.end());
+				if (i == first)
 					cols.swap(row);
 				else if (row != cols)
 				{
@@ -171,11 +183,14 @@ public:
 					offsets[p] = offset;
 				for (int r = 0; r < n; r++)
 				{
-					size_t p = 0; // the block of the current coefficient: both increasing
-					for (typename SparseMatrixOf<S>::InnerIterator it(A, M.BlockStart[I] + r); it; ++it)
+					size_t p = 0; // the block of the current coefficient: both increasing (without order)
+					for (typename SparseMatrixOf<S>::InnerIterator it(A, M.BlockStart[source(I)] + r); it; ++it)
 					{
-						SparseMatrixIndex J = block(it.col());
-						while (cols[p] != J)
+						SparseMatrixIndex J = block(it.col()); // in A
+						SparseMatrixIndex JInM = order ? (SparseMatrixIndex)position[J] : J;
+						if (order && cols[p] != JInM)
+							p = lower_bound(cols.begin(), cols.end(), JInM) - cols.begin();
+						while (cols[p] != JInM)
 							p++;
 						values[offsets[p] + (size_t)(it.col() - M.BlockStart[J]) * n + r] = (T)it.value();
 					}

@@ -107,6 +107,16 @@ public:
 			bgs->SweepOrder = order;
 	}
 
+	// The (block) rows of the matrix numbered in the order of the sweeps (Level::BlockPermutation): every sweep of the
+	// Gauss-Seidel smoothers forward; the other smoothers keep theirs
+	void SetForwardSweepsOnly()
+	{
+		if (GaussSeidel* gs = dynamic_cast<GaussSeidel*>(_solver))
+			gs->ForwardSweepsOnly = true;
+		else if (BlockGaussSeidel* bgs = dynamic_cast<BlockGaussSeidel*>(_solver))
+			bgs->ForwardSweepsOnly = true;
+	}
+
 	// Mixed precision: the smoother in single precision (a smoother without iterations needs nothing)
 	bool SupportsSinglePrecision() const
 	{

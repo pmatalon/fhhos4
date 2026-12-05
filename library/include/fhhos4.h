@@ -448,6 +448,12 @@ namespace fhhos4
 		// DampedBlockJacobi); otherwise in CSR. On several processes, the coefficients of the faces of the process
 		// stored by blocks.
 		bool BlockCSRStorage = false;
+		// Non-symmetric matrix (SetupNonSym()) with one-sided couplings (convection): the Gauss-Seidel smoothers of a level
+		// sweep its faces in their downwind order. With true, the matrices of the levels in single precision
+		// (MixedPrecision; on one process) are permuted in that order instead (the finest level: in its copy in single
+		// precision, no other copy): the sweeps read the matrices in their storage order, faster. The same iterations, to
+		// rounding. Otherwise ignored.
+		bool PermuteInDownwindOrder = true;
 
 		//-------------------- Execution -------------------//
 

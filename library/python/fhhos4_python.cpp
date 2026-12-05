@@ -546,6 +546,7 @@ NB_MODULE(fhhos4, m)
 		.def_rw("CoarseSolver", &fhhos4::Solver::CoarseSolver)
 		.def_rw("MixedPrecision", &fhhos4::Solver::MixedPrecision)
 		.def_rw("BlockCSRStorage", &fhhos4::Solver::BlockCSRStorage)
+		.def_rw("PermuteInDownwindOrder", &fhhos4::Solver::PermuteInDownwindOrder)
 		// Execution
 		.def_rw("Threads", &fhhos4::Solver::Threads)
 		.def_rw("Reproducibility", &fhhos4::Solver::Reproducibility)

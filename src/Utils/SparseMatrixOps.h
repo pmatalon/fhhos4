@@ -278,4 +278,62 @@ namespace SparseMatrixOps
 		}
 		return M;
 	}
+
+	// The position of each block in an order (order[I]: the block at the position I), its inverse
+	inline vector<BigNumber> Positions(const vector<BigNumber>& order)
+	{
+		vector<BigNumber> position(order.size());
+		#pragma omp parallel for if (order.size() > 20000)
+		for (BigNumber I = 0; I < (BigNumber)order.size(); I++)
+			position[order[I]] = I;
+		return position;
+	}
+
+	// A in precision U, permuted in one copy: if rowOrder is not null, its block row I (of rowBlockSize rows) is the block
+	// row rowOrder[I] of A, and, if columnOrder is not null, its block column J (of columnBlockSize columns) the block
+	// column columnOrder[J] of A, the columns of each row sorted. In parallel, by rows.
+	template <typename U, typename T>
+	SparseMatrixOf<U> Permuted(const SparseMatrixOf<T>& A, const vector<BigNumber>* rowOrder, int rowBlockSize, const vector<BigNumber>* columnOrder, int columnBlockSize)
+	{
+		assert(!rowOrder || (BigNumber)rowOrder->size() * rowBlockSize == (BigNumber)A.rows());
+		assert(!columnOrder || (BigNumber)columnOrder->size() * columnBlockSize == (BigNumber)A.cols());
+		BigNumber n = A.rows();
+		vector<BigNumber> columnPosition = columnOrder ? Positions(*columnOrder) : vector<BigNumber>();
+		auto sourceRow = [&](BigNumber i) { return rowOrder ? (*rowOrder)[i / rowBlockSize] * rowBlockSize + i % rowBlockSize : i; };
+		const SparseMatrixIndex* outer = A.outerIndexPtr();
+		const SparseMatrixIndex* rowNonZeros = A.innerNonZeroPtr(); // null if A is compressed
+		SparseMatrixOf<U> M(n, A.cols());
+		SparseMatrixIndex* MOuter = M.outerIndexPtr();
+		MOuter[0] = 0;
+		for (BigNumber i = 0; i < n; i++)
+		{
+			BigNumber source = sourceRow(i);
+			MOuter[i + 1] = MOuter[i] + (rowNonZeros ? rowNonZeros[source] : outer[source + 1] - outer[source]);
+		}
+		M.resizeNonZeros(MOuter[n]);
+		#pragma omp parallel if (A.nonZeros() > 20000)
+		{
+			vector<pair<SparseMatrixIndex, U>> row;
+			#pragma omp for
+			for (BigNumber i = 0; i < n; i++)
+			{
+				row.clear();
+				for (typename SparseMatrixOf<T>::InnerIterator it(A, sourceRow(i)); it; ++it)
+				{
+					SparseMatrixIndex j = it.col();
+					if (columnOrder)
+						j = (SparseMatrixIndex)(columnPosition[j / columnBlockSize] * columnBlockSize + j % columnBlockSize);
+					row.push_back({ j, (U)it.value() });
+				}
+				if (columnOrder)
+					sort(row.begin(), row.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+				for (size_t k = 0; k < row.size(); k++)
+				{
+					M.innerIndexPtr()[MOuter[i] + k] = row[k].first;
+					M.valuePtr()[MOuter[i] + k] = row[k].second;
+				}
+			}
+		}
+		return M;
+	}
 }

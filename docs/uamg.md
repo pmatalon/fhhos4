@@ -169,6 +169,18 @@ defaults GCR and LU (FCG and Cholesky refused); K-cycle with GCR. Downwind order
 Bey & Wittum 1997, Hackbusch & Probst 1997): faces sorted after those they are strongly and one-sidedly coupled to,
 cycles broken; natural order without one-sided couplings; on a level with one-sided couplings all the Gauss-Seidel
 sweeps (backward, symmetric included, pre- and post-smoothing) follow it, Jacobi and SOR ignore it.
+`UncondensedAMG::PermuteInDownwindOrder` (library `Solver::PermuteInDownwindOrder`, default true; the program's
+false): the levels in single precision on one process are permuted in their order instead (`Level::BlockPermutation`,
+set in `OnStartSetup()`, after the level's coarsening, which reads its matrices in its own numbering): the operator
+of the cycle (`SparseMatrixOps::Permuted()`, or `BlockSparseMatrix::FromCSR()` with the order; the finest level and
+the p-levels: in their float copy of the operator in double, the h-levels: their operator, the finer level's `Ac`, in
+place), the rows of the prolongation to an h-level (the restriction transposed from them), the coarse side of the
+finer level's transfers once the order is known (`SetCoarserPermutation()`: to an h-level, the columns of its
+prolongation and the rows of its restriction; to a p-level, the positions of the faces there, `_pLevelPositions`),
+and, on the finest level, the residual and correction of `Multigrid::MixedPrecisionCycle()` (gathered and scattered in
+its loops). Their Gauss-Seidel smoothers sweep forward in their natural order (`ForwardSweepsOnly`): the same row
+sequence as `SweepOrder`, with the natural kernels (the lower products alone from x = 0, the residual deduced from the
+sweep at k = 0). The levels in double and on several processes keep `SweepOrder`.
 
 ## Mixed precision
 
@@ -181,7 +193,8 @@ ADR-0010. `Solver::MixedPrecision` (library default true), `Multigrid::MixedPrec
   h-levels, from the float values).
 - `UncondensedLevelOf<T>` (T: the precision of the cycle's matrices; the non-template base `UncondensedLevel` holds the
   options, the blocks and `LocalOp`), `Multigrid::CycleIn<T>`; the double instantiation is bitwise the former code.
-- The only copy: the finest operator in float (`UncondensedAMG::_singleA`); the p-levels' operators in double are
+- The only copy: the finest operator in float, made by the level (`UncondensedLevel::OnStartSetup()`, in CSR or block
+  CSR; on several processes `UncondensedAMG::_singleDistributedA`); the p-levels' operators in double are
   released after the setup, the coarsest copied in double for the coarse solver (`Level::SingleOperatorMatrix`;
   `OperatorMatrix` on the finest and coarsest levels only).
 - Out of the cycle, in double: `A` (A x for the outer Krylov method: a parallel full product, FCG's own being

@@ -1467,6 +1467,43 @@ copy of the old binary, e.g. `cp bin/fhhos4 /tmp/fhhos4_before`, to compare with
   The same L2 errors. HArDCore3D prints the CPU time (user + system, all the threads): on 8 threads fhhos4 shows as
   slower than BiCGSTAB there (8.56 vs 7.96 s). Its assembly (17.7 s wall at voro-12 k=3) outweighs either solve.
 
+- **The levels of a non-symmetric matrix permuted in their downwind order** (2026-11-30, the finest level, the user's
+  request: Next ideas 7, "do it on the fine level first and measure"; 2026-12-05, the coarse levels, and the default
+  true, the user's decision; `Solver::PermuteInDownwindOrder`). In mixed precision on one process, the float copy of the
+  operator of the finest level and of the p-levels is made permuted (the same copy, now made by the level: CSR at k=0,
+  block CSR at k >= 1), the h-levels' operator permuted in place; the transfers permuted on both sides; the cycle's
+  residual and correction permuted in the loops that cast them. The Gauss-Seidel smoothers sweep forward in their
+  natural order (the same row sequence as `SweepOrder`) with the natural kernels. HArDCore3D's 32^3
+  convection-dominated systems (`build/bench_nonsym/dom_n32_k*`; 6 levels at k=1: k=1, a p-level k=0, h-levels, all
+  but the coarsest with a downwind order), the library's defaults (mixed precision, `L1HybridBlockGaussSeidel`), plugged
+  in (`build/bench_permute/driver.cpp`).
+  2026-11-30, the finest level only, off and on alternated in one process, 3 runs each (`dom_n32_k*_t*.txt`), solve
+  wall time:
+
+  | 32^3, convection-dominated | iterations | solve off | solve on | time ratio |
+  |---|---|---|---|---|
+  | k=1, 8 threads | 5 / 5 | 0.127-0.133 s | 0.097-0.107 s | x0.79 |
+  | k=1, 1 thread | 3 / 3 | 0.139-0.153 s | 0.101-0.102 s | x0.70 |
+  | k=0, 8 threads | 7 / 7 | 0.032-0.034 s | 0.026-0.031 s | x0.86 |
+  | k=0, 1 thread | 2 / 2 | 0.015-0.017 s | 0.0126-0.0134 s | x0.80 |
+
+  2026-12-05, the three modes: off, the finest level only (the library of 11-30 by `LD_PRELOAD`), all the levels; each
+  process alternates off and on, 3 processes per library, 15 solves per setup (`FHHOS4_SOLVES=15`, `run_ab.sh`,
+  `all_levels_15solves.txt`); one solve alone was too noisy (`all_levels.txt`). Median of the medians of the 15
+  solves, time ratios against off:
+
+  | 32^3, convection-dominated | iterations | solve off | finest only | all the levels | all / finest |
+  |---|---|---|---|---|---|
+  | k=1, 8 threads | 5 | 0.112 s | 0.089 s, x0.79 | 0.086 s, x0.77 | x0.97 |
+  | k=1, 1 thread | 3 | 0.140 s | 0.100 s, x0.72 | 0.096 s, x0.68 | x0.95 |
+  | k=0, 8 threads | 7 | 0.033 s | 0.029 s, x0.87 | 0.028 s, x0.85 | x0.98 |
+  | k=0, 1 thread | 2 | 0.017 s | 0.012 s, x0.71 | 0.012 s, x0.72 | x1.01 |
+
+  The coarse levels are a small part of the cycle (most of it on the finest level): x0.95-1.01 more (by the minima of
+  the 15 solves, x0.92-0.97). Setup unchanged within the noise. The same iterations, the residuals the same to 5-6
+  digits. Validation: `ctest` (the tests of the change) 195/195, among them `BlockSparseMatrixTest.Permuted` and
+  `UAMGLibrary.PermuteInDownwindOrder` (the finest and the coarse levels permuted, CSR and block CSR, a p-level).
+
 ## Distributed memory (MPI)
 
 U-AMG on several processes (`ENABLE_MPI`, see CLAUDE.md "MPI"). Measure with `scripts/perf/scaling_mpi.sh` (from
@@ -2233,7 +2270,11 @@ fewer bytes read, not more parallelism.
    once per block row (same pattern for the rows of a face) should bring k=1 to ~40-50 ms on 1 thread (copying the
    9.4M non-zeros is the floor; estimate), plus the coarse levels and the prolongations (~+20-30%). Only on the levels
    that get an order (never symmetric or diffusion-dominated). Not done (the user's decision, 2026-10-11: keep it as a
-   possibility).
+   possibility). Done on the levels in single precision on one process (2026-11-30 the finest, 2026-12-05 the
+   coarse ones and the default, see Done, `PermuteInDownwindOrder`): solve x0.68-0.85 on HArDCore3D's 32^3
+   convection-dominated systems, the coarse levels x0.95-1.01 of it. What remains: the levels in double (their
+   operator in double is the setup's, read after their order: a copy) and on several processes; then `SweepOrder` goes
+   away.
 
 Possible now that reordering the arithmetic operations is allowed (rejected so far because not bit-identical):
 

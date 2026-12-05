@@ -3,6 +3,8 @@
 // product must be that of the CSR matrix summed row by row in the order of the columns (one accumulator, as the CSR
 // kernels of the smoothers), bit for bit in double, and to rounding in float.
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <numeric>
 #include <random>
 #include <vector>
 #include "Utils/BlockSparseMatrix.h"
@@ -122,4 +124,48 @@ TEST(BlockSparseMatrixTest, SinglePrecision)
 	Vector expected = A * x.cast<double>();
 	FloatVector y = B * x;
 	EXPECT_LT((y.cast<double>() - expected).norm() / expected.norm(), 1e-6);
+}
+
+// Permuted in the copy (Level::BlockPermutation: the downwind order of U-AMG), the block row and column I being the
+// block order[I] of A: in CSR (SparseMatrixOps::Permuted(), its columns sorted in each row; the rows only, the columns
+// only: those of the transfers) and in block CSR (FromCSR() with the order), the product of A on the permuted vectors
+TEST(BlockSparseMatrixTest, Permuted)
+{
+	for (int blockSize : { 1, 3 })
+	{
+		int nb = 1000;
+		SparseMatrix A = BlockMatrix(UniformBlocks(nb, blockSize), 7, 0.3);
+		std::vector<BigNumber> order(nb);
+		std::iota(order.begin(), order.end(), 0);
+		std::shuffle(order.begin(), order.end(), std::mt19937(5));
+		auto permuted = [&](const Vector& v)
+		{
+			Vector w(v.size());
+			for (int I = 0; I < nb; I++)
+				w.segment(I * blockSize, blockSize) = v.segment(order[I] * blockSize, blockSize);
+			return w;
+		};
+		Vector x = Vector::Random(A.cols());
+		Vector expected = permuted(A * x);
+		double tolerance = 1e-14 * expected.norm();
+
+		SparseMatrix C = SparseMatrixOps::Permuted<double>(A, &order, blockSize, &order, blockSize);
+		EXPECT_EQ(C.nonZeros(), A.nonZeros());
+		EXPECT_LT((C * permuted(x) - expected).norm(), tolerance) << "block size " << blockSize;
+		bool sorted = true;
+		for (BigNumber i = 0; i < C.rows(); i++)
+			for (SparseMatrixIndex p = C.outerIndexPtr()[i] + 1; p < C.outerIndexPtr()[i + 1]; p++)
+				sorted = sorted && C.innerIndexPtr()[p - 1] < C.innerIndexPtr()[p];
+		EXPECT_TRUE(sorted) << "block size " << blockSize;
+
+		SparseMatrix rows = SparseMatrixOps::Permuted<double>(A, &order, blockSize, nullptr, 0);
+		EXPECT_LT((rows * x - expected).norm(), tolerance) << "block size " << blockSize;
+		SparseMatrix columns = SparseMatrixOps::Permuted<double>(A, nullptr, 0, &order, blockSize);
+		Vector Ax = A * x;
+		EXPECT_LT((columns * permuted(x) - Ax).norm(), 1e-14 * Ax.norm()) << "block size " << blockSize;
+
+		BlockSparseMatrix<double> B = BlockSparseMatrix<double>::FromCSR(A, blockSize, &order);
+		EXPECT_EQ(B.BlockSize, blockSize);
+		EXPECT_LT((B * permuted(x) - expected).norm(), tolerance) << "block size " << blockSize;
+	}
 }

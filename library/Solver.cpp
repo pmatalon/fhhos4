@@ -560,6 +560,7 @@ namespace fhhos4
 			mg.CoarseSolverCode = LibraryParameters::ProgramCoarseSolver(CoarseSolver, Symmetric);
 			mg.UAMGMixedPrecision = s.MixedPrecision;
 			mg.UAMGBlockCSRStorage = s.BlockCSRStorage;
+			mg.UAMGPermuteInDownwindOrder = s.PermuteInDownwindOrder;
 			bool defaultCoarseOperator = true, defaultCycle = false, defaultHPCoarseningStgy = true;
 			ApplyUncondensedAMGDefaults(mg, s.FaceDegree, defaultCoarseOperator, defaultCycle, defaultHPCoarseningStgy);
 			return args;

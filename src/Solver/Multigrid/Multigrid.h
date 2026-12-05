@@ -551,7 +551,8 @@ public:
 private:
 	// Mixed precision: one cycle in single precision on the residual r = b - A x (b if x = 0), in double with the matrix of
 	// the solver, its correction e added to x (x = e if x = 0); the residual and A x in double (A full: a parallel product;
-	// on several processes, the distributed operator)
+	// on several processes, the distributed operator). A permuted finest level (Level::BlockPermutation): r and e
+	// permuted in the same loops.
 	void MixedPrecisionCycle(const Vector& b, Vector& x, bool& xEquals0, Vector* residual, Vector* Ax, IterationResult& result)
 	{
 		Level& fine = *this->_fineLevel;
@@ -564,16 +565,22 @@ private:
 		const Vector& rhs = xEquals0 ? b : r;
 		FloatVector& rSingle = _singleResidual;
 		FloatVector& eSingle = _singleCorrection;
+		const vector<BigNumber>* permutation = fine.BlockPermutation;
+		int blockSize = fine.BlockPermutationSize;
+		auto solverRow = [&](BigNumber i) { return permutation ? (*permutation)[i / blockSize] * blockSize + i % blockSize : i; }; // of the row i of the cycle
 		#pragma omp parallel for if (n > 20000)
 		for (BigNumber i = 0; i < n; i++)
-			rSingle[i] = (float)rhs[i];
+			rSingle[i] = (float)rhs[solverRow(i)];
 		bool eSingleEquals0 = true;
 		CycleIn<float>(this->_fineLevel, rSingle, eSingle, eSingleEquals0, nullptr, nullptr, result);
 		if (xEquals0)
 			x.resize(n);
 		#pragma omp parallel for if (n > 20000)
 		for (BigNumber i = 0; i < n; i++)
-			x[i] = xEquals0 ? (double)eSingle[i] : x[i] + eSingle[i];
+		{
+			BigNumber j = solverRow(i);
+			x[j] = xEquals0 ? (double)eSingle[i] : x[j] + eSingle[i];
+		}
 		xEquals0 = false;
 		if (Ax || residual)
 		{

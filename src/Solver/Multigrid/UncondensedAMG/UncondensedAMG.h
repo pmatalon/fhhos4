@@ -22,8 +22,9 @@ private:
 	double _strongCouplingThreshold;
 	LocalOperator _localOperator; // local matrices of the operators of the coarsening passes, during the setup
 	bool _symmetric = true;       // set by Setup(): see UncondensedLevel::Symmetric
-	FloatSparseMatrix _singleA;   // levels in single precision: the operator of the finest level (its smoothers, the cycle)
-	DistributedMatrixOf<float> _singleDistributedA; // the same on several processes
+	// Levels in single precision on several processes: the operator of the finest level (its smoothers, the cycle); on
+	// one process, the finest level makes its own (UncondensedLevel::OnStartSetup())
+	DistributedMatrixOf<float> _singleDistributedA;
 	bool _blockCSR = false;       // the levels whose faces have several DoFs store their operator in block CSR
 	bool _blockCSRInDouble = false; // the same for the levels in double precision (BlockCSRStorage, if the smoothers support it)
 	bool _singular = false;       // SingularMatrix, at the setup
@@ -32,6 +33,7 @@ public:
 	bool ManageAnisotropy = true; // see UncondensedLevel::ManageAnisotropy
 	bool CollapseBoundaryFaces = false; // see UncondensedLevel::CollapseBoundaryFaces (-uamg-bfc)
 	bool DownwindOrdering = true; // see UncondensedLevel::DownwindOrdering
+	bool PermuteInDownwindOrder = false; // see UncondensedLevel::PermuteInDownwindOrder
 	// In double precision, the operator of the cycle of the levels whose faces have several DoFs also stored by blocks
 	// (block CSR, see UncondensedLevel::BlockCSRStorage): faster smoothers, at the cost of a copy of the matrix (about 2/3
 	// of its memory). In mixed precision (MixedPrecision), always (no copy: instead of their CSR copy in float). The
@@ -192,13 +194,8 @@ public:
 		fine->A_F_T = _symmetric ? nullptr : &A_F_T;
 		fine->A_F_F = A_F_F.rows() > 0 ? &A_F_F : nullptr;
 		// The levels in single precision: the copy of the operator of the finest level, the only one (the setup reads A in
-		// double, which stays the matrix of the outer Krylov method and of the residuals), in block CSR if its faces have
-		// several DoFs (UncondensedLevel::OnStartSetup()), in CSR otherwise
-		if (this->_mixedPrecision && !(_blockCSR && _faceBlockSize > 1))
-		{
-			_singleA = SparseMatrixOps::Cast<float>(A);
-			fine->SingleOperatorMatrix = &_singleA;
-		}
+		// double, which stays the matrix of the outer Krylov method and of the residuals), made by the level, in block
+		// CSR if its faces have several DoFs, in CSR otherwise (UncondensedLevel::OnStartSetup())
 		_singular = SingularMatrix;
 		_kernel = _singular ? SingularSolver::Kernel(faceInterpOfOne, _faceBlockSize, A.rows(), VectorComponents, Functions(), FaceNearNullSpaceDoFs()) : vector<Vector>();
 
@@ -490,6 +487,7 @@ private:
 		level->CollapseBoundaryFaces = CollapseBoundaryFaces;
 		level->Symmetric = _symmetric;
 		level->DownwindOrdering = DownwindOrdering;
+		level->PermuteInDownwindOrder = PermuteInDownwindOrder;
 		level->VectorComponents = FaceNearNullSpace.cols() > 0 ? (int)FaceNearNullSpace.cols() : VectorComponents;
 		return level;
 	}

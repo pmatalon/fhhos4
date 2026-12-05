@@ -68,6 +68,7 @@ struct MultigridArguments
 	bool UAMGNonsymmetric = false; // -uamg-nonsym: U-AMG for a non-symmetric matrix (A_FT given), on the symmetric matrix
 	bool UAMGMixedPrecision = false; // -uamg-mixed: the levels of U-AMG in single precision (Multigrid::MixedPrecision)
 	bool UAMGBlockCSRStorage = false; // -uamg-bcsr: U-AMG's operators in block CSR in double (UncondensedAMG::BlockCSRStorage)
+	bool UAMGPermuteInDownwindOrder = false; // the library only (UncondensedAMG::PermuteInDownwindOrder: the program has no matrix with a downwind order)
 	bool UAMGCollapseBoundaryFaces = false; // -uamg-bfc: U-AMG's coarse faces of the boundary (UncondensedAMG::CollapseBoundaryFaces)
 	bool UseHigherOrderReconstruction = true;
 	bool UseHeterogeneousWeighting = true;
