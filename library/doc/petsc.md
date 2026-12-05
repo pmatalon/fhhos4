@@ -66,25 +66,64 @@ Two ways are possible:
 
 ```bash
 mpiexec -n 4 ./my_code -dll_append <prefix>/lib/libfhhos4_petsc.so -ksp_type fcg -pc_type fhhos4 \
-    -pc_fhhos4_vector_components 1 -pc_fhhos4_dimension 3 -pc_fhhos4_face_degree 1 -pc_fhhos4_cell_degree 1
+    -pc_fhhos4_vector_components 1
 ```
 
-Complete examples, an HHO discretization of degree 1 or 2 assembled cell by cell, its interpolation of 1, and the
-solve: [`examples/petsc_preconditioner.cpp`](../../examples/petsc_preconditioner.cpp) (C++, linked to `fhhos4::petsc`), and
-[`examples/petsc_preconditioner.py`](../../examples/petsc_preconditioner.py) (petsc4py, loading the library by `-dll_append`).
+Complete examples: 
+- [`examples/petsc_preconditioner.cpp`](../../examples/petsc_preconditioner.cpp) (C++, linked to `fhhos4::petsc`)
+
+- [`examples/petsc_preconditioner.py`](../../examples/petsc_preconditioner.py) (petsc4py, loading the library by `-dll_append`).
 
 ### The operator
 
-A `MATNEST` of 2 x 2 AIJ blocks `[[A_TT, A_TF], [A_FT, A_FF]]`, the cells first, assembled as usual
-(`MatSetValues()` of the local matrices of each cell, `MatAssemblyEnd()`); or one AIJ matrix in your numbering, with
-the rows of its cells and of its faces, `PCFHHOS4SetIS(pc, cells, faces)` before the setup (petsc4py:
-`pc.compose("fhhos4_cells", cells)` and `pc.compose("fhhos4_faces", faces)`), listed cell by cell and face by face,
-the DoFs of each in the order of [Inputs](system.md#inputs) (the components interleaved). The rows in neither index set (e.g.
-Dirichlet DoFs eliminated by `MatZeroRowsColumns()`) get the identity. On several processes, each process owns the
-DoFs of whole cells and faces (and gives its own rows in the index sets). The setup copies the blocks into the format
-of the library (`MergeOffDiag()`, see [Other matrix formats](system.md#other-matrix-formats)) but $A_{TT}$, read in place; from
-one AIJ matrix, it first extracts them (`MatCreateSubMatrix()`, freed after the setup). The vectors: plain
-(`MatCreateVecs()` of the operator) or, with a MATNEST, nested (`VECNEST`, the cells then the faces).
+The operator is the uncondensed system: its unknowns are the DoFs of the cells ($T$) and those of the faces ($F$).
+fhhos4 must know which rows are which. Give the operator in one of two ways: as its four blocks, or as a monolithic
+matrix with the list of its cell rows and face rows.
+
+**1. A `MATNEST` of four AIJ blocks**, the cells first:
+
+```math
+A = \begin{pmatrix} A_{TT} & A_{TF} \\ A_{FT} & A_{FF} \end{pmatrix}
+```
+
+Assemble each block as usual (`MatSetValues()` of the local matrices of each cell, then `MatAssemblyEnd()`), then:
+
+```c
+Mat blocks[4] = { A_TT, A_TF, A_FT, A_FF };
+PetscCall(MatCreateNest(PETSC_COMM_WORLD, 2, NULL, 2, NULL, blocks, &A));
+```
+
+**2. A monolithic matrix**: one AIJ matrix, the cells and faces in your own numbering (e.g. by node), with two index
+sets: the rows of the cells and the rows of the faces. Give them to the preconditioner before `KSPSetUp()` or
+`KSPSolve()`:
+
+```c
+IS cells, faces;
+PetscCall(ISCreateGeneral(PETSC_COMM_WORLD, nCellRows, cellRows, PETSC_COPY_VALUES, &cells));
+PetscCall(ISCreateGeneral(PETSC_COMM_WORLD, nFaceRows, faceRows, PETSC_COPY_VALUES, &faces));
+PetscCall(PCFHHOS4SetIS(pc, cells, faces));
+```
+
+In petsc4py: `pc.compose("fhhos4_cells", cells)` and `pc.compose("fhhos4_faces", faces)`. The index sets
+may leave out rows of the matrix that are not cell or face DoFs, e.g. the Dirichlet DoFs that `MatZeroRowsColumns()`
+replaced by a row with 1 on the diagonal. On these rows, the preconditioner returns the residual unchanged, the exact
+solve of such a row.
+
+**In both cases:**
+
+- **The order of the DoFs**: cell by cell (all the DoFs of a cell, then those of the next one), and face by face. In the
+  blocks of the `MATNEST`, it is the order of the rows; with a monolithic matrix, the order in which the index sets list
+  the rows (`cellRows`, `faceRows`: global row numbers). Inside each cell and face, the DoFs follow your basis, which
+  must meet the requirements of [Inputs](system.md#inputs) (hierarchical, a constant first function; several components
+  interleaved).
+- **On several processes**: each cell and each face belongs to one process, with all its DoFs, and a face to a
+  process that owns one of its cells ([Several processes](mpi.md)). Each process gives its own rows (in the index
+  sets: only its own).
+- **The vectors**: those of `MatCreateVecs()` of the operator. With a `MATNEST`, they are nested vectors (`VECNEST`,
+  the cells then the faces); plain vectors are accepted too.
+- **Memory**: at the setup, the preconditioner reads your matrices in place where it can and keeps a copy of the others
+  (on several processes: all the blocks but $A_{TT}$). With a monolithic matrix, it first extracts the four blocks
+  (`MatCreateSubMatrix()`), and frees them at the end of the setup.
 
 ### The discretization
 
@@ -131,5 +170,3 @@ structures): use `-ksp_norm_type unpreconditioned` for `-ksp_rtol` on $b - Ax$, 
 | `-pc_fhhos4_cycles <n>` | `1` | Number of cycles in each application |
 | `-pc_fhhos4_reproducibility none\|on-fixed-nthreads\|on-any-nthreads` | `none` | The same solution, bit for bit, from run to run (see [Parameters](parameters.md)): <ul><li>`none`: no guarantee, the fastest</li><li>`on-fixed-nthreads`: on the same number of threads per process</li><li>`on-any-nthreads`: whatever the number of threads</li></ul> Shown by `-ksp_view` when not `none` |
 | `-pc_fhhos4_verbosity 0\|1\|2` | `0` | fhhos4's printouts: <ul><li>`0`: silent</li><li>`1`: one line per setup and per application</li><li>`2`: all messages</li></ul> |
-
-The other parameters keep the library's defaults.
