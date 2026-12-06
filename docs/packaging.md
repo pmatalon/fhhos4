@@ -51,6 +51,11 @@ sha256; its bot updates them at each release). Both take the test client from th
 conda/recipe/test/`): its changes reach conda-forge with the release; any other change of `recipe.yaml` goes to the
 feedstock too, by a pull request from a fork (a branch pushed to the feedstock itself is built and uploaded).
 
+The build number is computed (`build_base`, + 100 for `nompi`), which the bot cannot increment: its pull requests
+replace the expression `build:` by a plain number (a migration, e.g. "Rebuild for mpich 5": `build: 1` for the three
+builds, `nompi` no longer preferred). Before merging one, push to its branch the expression restored and `build_base`
+set instead: + 1 for a rebuild of the same version, 0 for a new version.
+
 ## Spack
 
 The library alone too, in Spack's builtin repository (`spack/spack-packages`,
