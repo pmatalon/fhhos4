@@ -1504,6 +1504,42 @@ copy of the old binary, e.g. `cp bin/fhhos4 /tmp/fhhos4_before`, to compare with
   digits. Validation: `ctest` (the tests of the change) 195/195, among them `BlockSparseMatrixTest.Permuted` and
   `UAMGLibrary.PermuteInDownwindOrder` (the finest and the coarse levels permuted, CSR and block CSR, a p-level).
 
+- **Disk++ against its previous solver, the integration proposed upstream** (2026-12-06, the user's question: the
+  speedups against the linear solver that was in Disk++). The PR tree (`poisson_solver`, `vector_laplacian`,
+  `linear_elasticity -s fhhos4`, translations only; fhhos4 2072c5ba, the library's defaults, the client's tolerance
+  1e-10) against `disk::solvers::sparse_lu()`: sequential MUMPS (LU) on the condensed system. One run each, on AC,
+  `~/code/diskpp/build/bench/run_pr_1206*.sh`, logs `build/bench/logs_pr_1206*/`, `build/bench_vector/logs_pr_1206/`.
+  fhhos4 on the default threads; MUMPS the best of the default threads and 1 (`poisson_solver`; the default only for
+  the other two). The same L2 errors (to 5-7 digits; triangles 8 k=2 2.977e-10 vs 2.983e-10, the attainable accuracy).
+  Speedups (above 1: fhhos4 faster). Solver: MUMPS's factorization and solve (a temporary timer in `poisson_solver`,
+  removed) against the client's whole call of fhhos4 (setup, solve, the cell unknowns). End to end: the assembly, the
+  solve and the recovery of the cell unknowns; with MUMPS, `poisson_solver` recomputes the local matrices of every cell
+  for it (about one more assembly), skipped with fhhos4 (its `x_T`), hence ~2x end to end whatever the solver's gain.
+
+  | `poisson_solver` | MUMPS | fhhos4 (its) | solver | end to end | peak RSS MUMPS / fhhos4 |
+  |---|---|---|---|---|---|
+  | triangles 8 k=0 / 1 / 2 | 1.26 / 2.76 / 4.06 s | 0.55 (32) / 1.00 (22) / 1.62 s (26) | 2.3 / 2.8 / 2.5x | 1.9 / 2.0 / 1.7x | 0.26 / 0.65 / 1.29 GB, 0.28 / 0.58 / 1.24 GB |
+  | quadrangles 8 k=0 / 1 | 4.21 / 8.50 s | 0.93 (20) / 2.29 s (15) | 4.5 / 3.7x | 2.3 / 2.2x | 0.76 / 2.27 GB, 0.73 / 1.66 GB |
+  | hexagons 7 k=0 / 1 / 2 | 1.83 / 4.29 / 6.99 s | 0.48 (20) / 0.83 (11) / 1.49 s (15) | 3.8 / 5.2 / 4.7x | 2.2 / 2.3 / 2.2x | 0.48 / 1.42 / 3.01 GB, 0.49 / 1.02 / 1.86 GB |
+  | tetrahedra 4 k=0 / 1 / 2 | 0.44 / 2.66 / 10.51 s | 0.13 (36) / 0.52 (40) / 1.63 s (52) | 3.5 / 5.1 / 6.4x | 2.3 / 2.7 / 2.6x | 0.13 / 0.76 / 2.77 GB, 0.11 / 0.33 / 1.03 GB |
+  | tetrahedra 5 k=0 | 8.25 s | 1.20 s (43) | 6.9x | 2.6x | 1.43 GB, 0.85 GB |
+
+  | `vector_laplacian` / `linear_elasticity` ("Solver time"; end to end: "Time to solve the problem") | MUMPS | fhhos4 (its) | solver | end to end | peak RSS MUMPS / fhhos4 |
+  |---|---|---|---|---|---|
+  | vector Laplacian, triangles n=128 k=1 / 2 | 0.78 / 1.87 s | 0.50 (18) / 1.03 s (20) | 1.6 / 1.8x | 1.1 / 1.1x | 0.78 / 1.18 GB, 0.46 / 1.06 GB |
+  | vector Laplacian, tetrahedra n=8 k=1 / 2 | 0.88 / 5.16 s | 0.27 (26) / 1.04 s (33) | 3.2 / 5.0x | 2.0 / 2.5x | 0.78 / 2.08 GB, 0.27 / 1.02 GB |
+  | vector Laplacian, tetrahedra n=12 k=1 | 6.61 s | 0.96 s (27) | 6.9x | 3.4x | 2.44 GB, 0.87 GB |
+  | elasticity, triangles n=128 k=1 / 2 | 0.92 / 1.95 s | 1.15 (36) / 1.82 s (38) | 0.8 / 1.1x | 0.9 / 0.9x | 0.78 / 1.18 GB, 0.48 / 1.08 GB |
+  | elasticity, tetrahedra n=8 k=1 / 2 | 0.75 / 5.49 s | 0.42 (35) / 1.36 s (40) | 1.8 / 4.0x | 1.3 / 1.6x | 0.78 / 2.09 GB, 0.27 / 1.03 GB |
+  | elasticity, tetrahedra n=12 k=1 | 6.21 s | 1.43 s (36) | 4.4x | 2.1x | 2.44 GB, 0.90 GB |
+  | elasticity, tetrahedra n=16 k=1 | not run (killed on 11-15) | 3.50 s (38) | | | 2.12 GB (fhhos4) |
+
+  Since 10-15 (the condensed interface, the same meshes, MUMPS's call alone): `poisson_solver`'s solver speedups
+  1.3-3.3x -> 2.3-6.9x. 2D elasticity is the only loss (x0.8-1.1, as on 11-15). One noisy run redone (triangles 8 k=1,
+  fhhos4: an assembly of 5.8 s instead of 2.9 s, kept as `.noisy`). 2026-12-07, `-r` out of the PR: the translations
+  of `linear_elasticity` set as `vector_laplacian`'s (1 on the first function of each component) instead of projected,
+  the same L2 errors, the same iterations within 1 (triangles n=128 k=1 36, tetrahedra n=8 k=1 35 -> 34, k=2 40).
+
 ## Distributed memory (MPI)
 
 U-AMG on several processes (`ENABLE_MPI`, see CLAUDE.md "MPI"). Measure with `scripts/perf/scaling_mpi.sh` (from
