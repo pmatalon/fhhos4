@@ -7,8 +7,7 @@ Read before a release or a change of the conda recipe, the release workflow or t
 
 Change the version in `project()`, commit, then push an annotated tag `vX.Y.Z` (the tags before 1.3.0 are
 `Release_X.Y.Z`). The installations of `library/doc/` check out the latest tag (`git describe`): nothing to change
-there, except at 1.6, the first release with the preconditioner for PETSc: `petsc.md` (which clones `master` until
-then) then checks out the latest tag as `cpp.md` does, and its sentence about 1.6 is removed.
+there.
 `.github/workflows/release.yml` checks the tag against the version, builds, runs `ctest`, the
 installation and the library alone with 64-bit indices (`ENABLE_64BIT_INDEX=ON`) and the conda test client, the library
 with MPI (`ENABLE_MPI`) and its tests on 1-4 processes (`MPI_np*`), and in parallel jobs the conda package with its

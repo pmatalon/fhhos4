@@ -23,11 +23,10 @@ You'll need what the [C++ library](cpp.md#install-from-source) needs for distrib
 PETSc of your code (real scalars in double precision), built with the same MPI and found by `pkg-config` (its
 `PETSc.pc`).
 
-The preconditioner for PETSc comes with version 1.6, not released yet: until then, build it from `master`:
-
 ```bash
-git clone --depth 1 https://github.com/pmatalon/fhhos4.git
+git clone https://github.com/pmatalon/fhhos4.git
 cd fhhos4
+git checkout $(git describe --tags --abbrev=0)    # the latest release
 export PKG_CONFIG_PATH=$PETSC_DIR/$PETSC_ARCH/lib/pkgconfig:$PKG_CONFIG_PATH   # where PETSc.pc is
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_PETSC_PC=ON -DENABLE_MPI=ON
 cmake --build build
