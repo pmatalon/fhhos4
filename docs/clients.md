@@ -8,7 +8,7 @@ from their sources or documentation unless marked "unchecked".
 | Code | Status | Who assembles, in what format | What it gives | MPI | How it reaches the library |
 |---|---|---|---|---|---|
 | The program | in the repository (`-s libuamg`) | itself, Eigen CSR (triplets) | blocks | yes (GMSH parts) | `SetupSym()`/`SetupNonSym()`; on several processes `DistributedHybridSystem` copies into the library's layout (no copy planned) |
-| HArDCore3D | client (fork, branch `fhhos4`) | itself, Eigen row-major | blocks | no | `SetupSym()` (diffusion), `SetupNonSym()` (diffusion-advection-reaction) |
+| HArDCore3D | test code only (fork, branch `fhhos4`): no more pull requests upstream, the code is to be replaced | itself, Eigen row-major | blocks | no | `SetupSym()` (diffusion), `SetupNonSym()` (diffusion-advection-reaction) |
 | Disk++ | client (fork, branch `fhhos4`) | itself, Eigen row-major | blocks | no | `SetupSym()`, `VectorComponents` (vector Laplacian), the rigid body modes (linear elasticity) |
 | NGSolve | client (the adapter, Python) | itself (`ngla`), CSR; partial rows on several processes | monolithic matrix (product space) | optional | `ExtractBlocksSym()`/`NonSym()`, `SplitVector()`/`JoinVector()`; on several processes the adapter sums the shared rows itself |
 | PETSc users | the preconditioner (`library/petsc`) | PETSc (`MatSetValues`, `MatAssemblyEnd`) | MATNEST of AIJ blocks, or monolithic AIJ + index sets | yes (or one process) | `-pc_type fhhos4` (`ENABLE_PETSC_PC`: `MergeOffDiag()` from `MatMPIAIJGetSeqAIJ()`); for a monolithic matrix, `PCFHHOS4SetIS()`: `MatCreateSubMatrix()` then the merge |
@@ -24,7 +24,10 @@ On several processes it recomputes a layer of ghost cells, then copies its block
 (`SolveDistributed()`); planned (ADR-0011, `.scratch/mpi/issues/12-petsc-binding.md`): its own cells only, its own
 cells and faces first in its local numbering, the blocks given as their first rows (no copy).
 
-**HArDCore3D.** Assembles the four blocks and the right-hand sides in its own loops, the columns of the Dirichlet faces
+**HArDCore3D.** A test code only: its authors will drop it for a successor in preparation, where fhhos4 is to be
+integrated once its sources are available. Upstream keeps the integration on 1.5's interface (one coefficient of the
+interpolation of 1 per cell and per face: stops with an error from 1.6 at k >= 1); the fork's branch `fhhos4` has
+1.6's. Assembles the four blocks and the right-hand sides in its own loops, the columns of the Dirichlet faces
 apart (moved to the right-hand sides). L2-orthonormal bases: the interpolations of 1 are not ones.
 
 **Disk++.** `assemble_uncondensed()` beside its condensed assembly (`poisson_solver`, `vector_laplacian`,
