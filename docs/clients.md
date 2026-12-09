@@ -9,7 +9,7 @@ from their sources or documentation unless marked "unchecked".
 |---|---|---|---|---|---|
 | The program | in the repository (`-s libuamg`) | itself, Eigen CSR (triplets) | blocks | yes (GMSH parts) | `SetupSym()`/`SetupNonSym()`; on several processes `DistributedHybridSystem` copies into the library's layout (no copy planned) |
 | HArDCore3D | test code only (fork, branch `fhhos4`): no more pull requests upstream, the code is to be replaced | itself, Eigen row-major | blocks | no | `SetupSym()` (diffusion), `SetupNonSym()` (diffusion-advection-reaction) |
-| Disk++ | client (fork, branch `fhhos4`) | itself, Eigen row-major | blocks | no | `SetupSym()`, `VectorComponents` (vector Laplacian), the rigid body modes (linear elasticity) |
+| Disk++ | client (fork: branch `fhhos4`, the upstream PR; `fhhos4-dev`, with the elasticity test options) | itself, Eigen row-major | blocks | no | `SetupSym()`, `VectorComponents` (vector Laplacian), the rigid body modes (linear elasticity) |
 | NGSolve | client (the adapter, Python) | itself (`ngla`), CSR; partial rows on several processes | monolithic matrix (product space) | optional | `ExtractBlocksSym()`/`NonSym()`, `SplitVector()`/`JoinVector()`; on several processes the adapter sums the shared rows itself |
 | PETSc users | the preconditioner (`library/petsc`) | PETSc (`MatSetValues`, `MatAssemblyEnd`) | MATNEST of AIJ blocks, or monolithic AIJ + index sets | yes (or one process) | `-pc_type fhhos4` (`ENABLE_PETSC_PC`: `MergeOffDiag()` from `MatMPIAIJGetSeqAIJ()`); for a monolithic matrix, `PCFHHOS4SetIS()`: `MatCreateSubMatrix()` then the merge |
 | DOLFINx | target (`mpi/04`) | itself (`MatrixCSR`) or PETSc (AIJ, MATNEST) | blocks or monolithic matrix | always | through PETSc: as PETSc users; native `MatrixCSR`: to study |
@@ -33,7 +33,7 @@ apart (moved to the right-hand sides). L2-orthonormal bases: the interpolations 
 **Disk++.** `assemble_uncondensed()` beside its condensed assembly (`poisson_solver`, `vector_laplacian`,
 `linear_elasticity`). Hierarchical monomials, phi_0 = 1. Its condensed matrix is symmetric only to rounding.
 `linear_elasticity` (Di Pietro-Ern, k >= 1) gives the translations as `vector_laplacian` (1 on the first function of
-each component). Local, out of the integration proposed upstream (slower on the app's own problem, Dirichlet
+each component). On the fork's branch `fhhos4-dev`, out of the integration proposed upstream (slower on the app's own problem, Dirichlet
 everywhere): `-r`, the rotations about the origin too, by its own projection (`project_function()`) of the rigid body
 modes on each cell and each face in the system (its vectors pass the library's checks); and the test problems `-b` (a
 clamped beam) and `-t`, pure traction (the traction of the manufactured solution on the whole boundary of the unit
