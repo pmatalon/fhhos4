@@ -235,19 +235,19 @@ public:
 	//              Rows exchanged between the processes                 //
 	//-------------------------------------------------------------------//
 
-	// The rows of the ghosts of map, from their owners: ownedRows has the rows of the owned entities (NOwned * blockSize
-	// rows, columns in any numbering common to the processes, e.g. global); returns those of the ghosts (NGhosts *
-	// blockSize rows, same columns). Collective on the processes of the halo.
-	static GlobalColumnsMatrix FetchGhostRows(const IndexMap& map, const GlobalColumnsMatrix& ownedRows, int blockSize)
+	// The rows of the ghosts of map (the ownership of RowMap), from their owners, with global columns. Collective on the
+	// processes of the halo.
+	GlobalColumnsMatrix FetchGhostRows(const IndexMap& map) const
 	{
-		assert(ownedRows.rows() == map.NOwned * blockSize);
+		int bs = RowBlockSize;
+		assert(Diag.rows() == map.NOwned * bs);
 		vector<vector<GlobalNumber>> sendIndices(map.SendRanks.size());
 		vector<vector<double>> sendValues(map.SendRanks.size());
 		for (size_t k = 0; k < map.SendRanks.size(); k++)
 		{
 			for (BigNumber s = map.SendStart[k]; s < map.SendStart[k + 1]; s++)
-				for (int r = 0; r < blockSize; r++)
-					PackRow(ownedRows, map.SendIndices[s] * blockSize + r, sendIndices[k], sendValues[k]);
+				for (int r = 0; r < bs; r++)
+					PackRow(map.SendIndices[s] * bs + r, sendIndices[k], sendValues[k]);
 		}
 		vector<vector<GlobalNumber>> recvIndices = map.ForwardExchange(sendIndices);
 		vector<vector<double>> recvValues = map.ForwardExchange(sendValues);
@@ -256,43 +256,96 @@ public:
 		{
 			size_t pi = 0, pv = 0;
 			for (BigNumber q = map.RecvStart[k]; q < map.RecvStart[k + 1]; q++)
-				for (int r = 0; r < blockSize; r++)
-					UnpackRow(map.RecvIndices[q] * blockSize + r, recvIndices[k], pi, recvValues[k], pv, triplets);
+				for (int r = 0; r < bs; r++)
+					UnpackRow(map.RecvIndices[q] * bs + r, recvIndices[k], pi, recvValues[k], pv, triplets);
 		}
-		GlobalColumnsMatrix ghostRows(map.NGhosts() * blockSize, ownedRows.cols());
+		GlobalColumnsMatrix ghostRows(map.NGhosts() * bs, GlobalCols());
 		ghostRows.setFromTriplets(triplets.begin(), triplets.end());
 		return ghostRows;
 	}
 
 	// The rows of all the local entities of rowMap (the ownership of RowMap: its owned ones, then its ghosts, whose rows
 	// are fetched from their owners), with their columns of the local entities of colMap (the others dropped), numbered
-	// locally in colMap. Collective.
+	// locally in colMap, sorted. Each row written in place in the order of its entries (an owned row: Diag's, then
+	// Offd's), sorted only if that order isn't increasing in colMap (it is when colMap orders the entities of ColMap
+	// alike, e.g. the faces of a level for its operator). Collective.
 	SparseMatrix RowsWithGhosts(const IndexMap& rowMap, const IndexMap& colMap) const
 	{
-		GlobalColumnsMatrix owned = GlobalColumns();
-		GlobalColumnsMatrix ghosts = FetchGhostRows(rowMap, owned, RowBlockSize);
+		const IndexMap& cm = *ColMap;
 		int cbs = ColBlockSize;
-		BigNumber nOwnedRows = owned.rows();
-		ThreadLocal<vector<pair<SparseMatrixIndex, double>>> rowsTL;
-		return SparseMatrixOps::BuildByRows(rowMap.NLocal() * RowBlockSize, colMap.NLocal() * cbs, 1, [&](BigNumber firstRow, BigNumber lastRow, SparseMatrixOps::RowChunk& chunk)
+		BigNumber nOwnedCols = cm.NOwned * cbs;
+		// The column in colMap of each column of Diag, then of Offd (nOwnedCols + its column), -1 if not local there: one
+		// search per entity, not per non-zero
+		vector<SparseMatrixIndex> column(cm.NLocal() * cbs);
+		#pragma omp parallel for
+		for (BigNumber e = 0; e < cm.NLocal(); ++e)
 		{
-			vector<pair<SparseMatrixIndex, double>>& row = rowsTL.Local();
-			for (BigNumber i = firstRow; i < lastRow; ++i)
+			BigNumber c = colMap.Local(cm.Global(e));
+			for (int k = 0; k < cbs; ++k)
+				column[e * cbs + k] = c < 0 ? -1 : (SparseMatrixIndex)(c * cbs + k);
+		}
+		GlobalColumnsMatrix ghosts = FetchGhostRows(rowMap);
+		BigNumber nOwnedRows = Diag.rows();
+		BigNumber nRows = rowMap.NLocal() * RowBlockSize;
+		// f(column in colMap, -1 if none, value) for each entry of the row i
+		auto forEachEntry = [&](BigNumber i, auto f)
+		{
+			if (i < nOwnedRows)
 			{
-				row.clear();
-				const GlobalColumnsMatrix& M = i < nOwnedRows ? owned : ghosts;
-				for (GlobalColumnsMatrix::InnerIterator it(M, i < nOwnedRows ? i : i - nOwnedRows); it; ++it)
+				for (typename SparseMatrixOf<T>::InnerIterator it(Diag, i); it; ++it)
+					f(column[it.col()], it.value());
+				for (typename SparseMatrixOf<T>::InnerIterator it(Offd, i); it; ++it)
+					f(column[nOwnedCols + it.col()], it.value());
+			}
+			else
+				for (GlobalColumnsMatrix::InnerIterator it(ghosts, i - nOwnedRows); it; ++it)
 				{
 					BigNumber c = colMap.Local(it.col() / cbs);
-					if (c >= 0)
-						row.push_back({ (SparseMatrixIndex)(c * cbs + it.col() % cbs), it.value() });
+					f(c < 0 ? -1 : (SparseMatrixIndex)(c * cbs + it.col() % cbs), it.value());
 				}
+		};
+		SparseMatrix M(nRows, colMap.NLocal() * cbs);
+		SparseMatrixIndex* outer = M.outerIndexPtr();
+		#pragma omp parallel for schedule(dynamic, 1024)
+		for (BigNumber i = 0; i < nRows; ++i)
+		{
+			SparseMatrixIndex n = 0;
+			forEachEntry(i, [&n](SparseMatrixIndex c, double) { n += c >= 0; });
+			outer[i + 1] = n;
+		}
+		for (BigNumber i = 0; i < nRows; ++i)
+			outer[i + 1] += outer[i];
+		M.resizeNonZeros(outer[nRows]);
+		ThreadLocal<vector<pair<SparseMatrixIndex, double>>> rowsTL;
+		#pragma omp parallel for schedule(dynamic, 1024)
+		for (BigNumber i = 0; i < nRows; ++i)
+		{
+			SparseMatrixIndex* cols = M.innerIndexPtr();
+			double* values = M.valuePtr();
+			SparseMatrixIndex q = outer[i];
+			forEachEntry(i, [&](SparseMatrixIndex c, double v)
+			{
+				if (c >= 0)
+				{
+					cols[q] = c;
+					values[q++] = v;
+				}
+			});
+			if (!is_sorted(cols + outer[i], cols + outer[i + 1]))
+			{
+				vector<pair<SparseMatrixIndex, double>>& row = rowsTL.Local();
+				row.clear();
+				for (SparseMatrixIndex p = outer[i]; p < outer[i + 1]; p++)
+					row.push_back({ cols[p], values[p] });
 				sort(row.begin(), row.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
-				for (const auto& coeff : row)
-					chunk.Add(coeff.first, coeff.second);
-				chunk.EndRow();
+				for (size_t p = 0; p < row.size(); p++)
+				{
+					cols[outer[i] + p] = row[p].first;
+					values[outer[i] + p] = row[p].second;
+				}
 			}
-		});
+		}
+		return M;
 	}
 
 	// The operator assembled by the processes from the rows of their local entities in map (owned, then ghosts), with
@@ -388,9 +441,10 @@ public:
 			return (SparseMatrixIndex)(nOwnedCols + (cm.Local(c / bs) - cm.NOwned) * bs + c % bs);
 		};
 
-		// The rows: the local ones plus the received ones, sorted (the duplicates summed), split
+		// The rows: the local ones plus the received ones, sorted (the duplicates summed), split. A row that receives none
+		// and whose columns increase in the numbering of the blocks is already that: copied as it is (most rows). The sizes
+		// of the rows first, then Diag and Offd written in place, in one pass.
 		ThreadLocal<vector<pair<SparseMatrixIndex, double>>> rowsTL;
-		ThreadLocal<vector<pair<SparseMatrixIndex, double>>> offdTL;
 		DistributedMatrixOf M;
 		M.RowMap = owners;
 		M.ColMap = colMap;
@@ -408,7 +462,8 @@ public:
 			if (!is_sorted(row.begin(), row.end(), byColumn))
 				stable_sort(row.begin(), row.end(), byColumn);
 		};
-		auto addRange = [](const vector<pair<SparseMatrixIndex, double>>& row, SparseMatrixIndex from, SparseMatrixIndex to, SparseMatrixIndex shift, SparseMatrixOps::RowChunk& chunk)
+		// f(column, sum) for each column of a sorted row, its entries summed in their order
+		auto forEachColumn = [](const vector<pair<SparseMatrixIndex, double>>& row, auto f)
 		{
 			for (size_t p = 0; p < row.size(); )
 			{
@@ -416,31 +471,73 @@ public:
 				double v = row[p].second;
 				for (p++; p < row.size() && row[p].first == col; p++)
 					v += row[p].second;
-				if (col >= from && col < to)
-					chunk.Add(col - shift, v);
+				f(col, v);
 			}
 		};
-		SparseMatrixIndex nAllCols = nOwnedCols + cm.NGhosts() * bs;
-		M.Diag = SparseMatrixOps::BuildByRows<T>(nOwnedRows, nOwnedCols, 1, [&](BigNumber firstRow, BigNumber lastRow, SparseMatrixOps::RowChunk& chunk)
+		const SparseMatrixIndex* outer = localRows.outerIndexPtr();
+		const SparseMatrixIndex* cols = localRows.innerIndexPtr();
+		const double* values = localRows.valuePtr();
+		vector<char> asItIs(nOwnedRows);
+		M.Diag.resize(nOwnedRows, nOwnedCols);
+		M.Offd.resize(nOwnedRows, cm.NGhosts() * bs);
+		SparseMatrixIndex* diagOuter = M.Diag.outerIndexPtr();
+		SparseMatrixIndex* offdOuter = M.Offd.outerIndexPtr();
+		#pragma omp parallel for schedule(dynamic, 1024)
+		for (BigNumber i = 0; i < nOwnedRows; ++i)
 		{
-			vector<pair<SparseMatrixIndex, double>>& row = rowsTL.Local();
-			for (BigNumber i = firstRow; i < lastRow; ++i)
+			bool increasing = received[i].empty();
+			for (SparseMatrixIndex p = outer[i] + 1; increasing && p < outer[i + 1]; p++)
+				increasing = fromLocal(cols[p]) > fromLocal(cols[p - 1]);
+			asItIs[i] = increasing;
+			SparseMatrixIndex nDiag = 0, nOffd = 0;
+			if (increasing) // Diag's columns first
 			{
-				rowEntries(i, row);
-				addRange(row, 0, nOwnedCols, 0, chunk);
-				chunk.EndRow();
+				nDiag = lower_bound(cols + outer[i], cols + outer[i + 1], (SparseMatrixIndex)nOwnedCols) - (cols + outer[i]);
+				nOffd = outer[i + 1] - outer[i] - nDiag;
 			}
-		});
-		M.Offd = SparseMatrixOps::BuildByRows<T>(nOwnedRows, cm.NGhosts() * bs, 1, [&](BigNumber firstRow, BigNumber lastRow, SparseMatrixOps::RowChunk& chunk)
+			else
+			{
+				vector<pair<SparseMatrixIndex, double>>& row = rowsTL.Local();
+				rowEntries(i, row);
+				forEachColumn(row, [&](SparseMatrixIndex col, double) { (col < nOwnedCols ? nDiag : nOffd)++; });
+			}
+			diagOuter[i + 1] = nDiag;
+			offdOuter[i + 1] = nOffd;
+		}
+		for (BigNumber i = 0; i < nOwnedRows; ++i)
 		{
-			vector<pair<SparseMatrixIndex, double>>& row = offdTL.Local();
-			for (BigNumber i = firstRow; i < lastRow; ++i)
+			diagOuter[i + 1] += diagOuter[i];
+			offdOuter[i + 1] += offdOuter[i];
+		}
+		M.Diag.resizeNonZeros(diagOuter[nOwnedRows]);
+		M.Offd.resizeNonZeros(offdOuter[nOwnedRows]);
+		#pragma omp parallel for schedule(dynamic, 1024)
+		for (BigNumber i = 0; i < nOwnedRows; ++i)
+		{
+			SparseMatrixIndex d = diagOuter[i], o = offdOuter[i];
+			auto add = [&](SparseMatrixIndex col, double v)
 			{
+				if (col < nOwnedCols)
+				{
+					M.Diag.innerIndexPtr()[d] = col;
+					M.Diag.valuePtr()[d++] = (T)v;
+				}
+				else
+				{
+					M.Offd.innerIndexPtr()[o] = (SparseMatrixIndex)(col - nOwnedCols);
+					M.Offd.valuePtr()[o++] = (T)v;
+				}
+			};
+			if (asItIs[i])
+				for (SparseMatrixIndex p = outer[i]; p < outer[i + 1]; p++)
+					add(fromLocal(cols[p]), values[p]);
+			else
+			{
+				vector<pair<SparseMatrixIndex, double>>& row = rowsTL.Local();
 				rowEntries(i, row);
-				addRange(row, nOwnedCols, nAllCols, nOwnedCols, chunk);
-				chunk.EndRow();
+				forEachColumn(row, add);
 			}
-		});
+		}
 		return M;
 	}
 
@@ -473,13 +570,24 @@ public:
 	}
 
 private:
-	// The row i of M appended to indices (its length, then its columns) and values
-	static void PackRow(const GlobalColumnsMatrix& M, BigNumber i, vector<GlobalNumber>& indices, vector<double>& values)
+	// The row i appended to indices (its length, then its global columns: Diag's, then Offd's) and values
+	void PackRow(BigNumber i, vector<GlobalNumber>& indices, vector<double>& values) const
 	{
-		GlobalNumber begin = M.outerIndexPtr()[i], end = M.outerIndexPtr()[i + 1];
-		indices.push_back(end - begin);
-		indices.insert(indices.end(), M.innerIndexPtr() + begin, M.innerIndexPtr() + end);
-		values.insert(values.end(), M.valuePtr() + begin, M.valuePtr() + end);
+		const IndexMap& cm = *ColMap;
+		int cbs = ColBlockSize;
+		size_t length = indices.size();
+		indices.push_back(0);
+		for (typename SparseMatrixOf<T>::InnerIterator it(Diag, i); it; ++it)
+		{
+			indices.push_back(cm.Begin * cbs + it.col());
+			values.push_back(it.value());
+		}
+		for (typename SparseMatrixOf<T>::InnerIterator it(Offd, i); it; ++it)
+		{
+			indices.push_back(cm.Ghosts[it.col() / cbs] * cbs + it.col() % cbs);
+			values.push_back(it.value());
+		}
+		indices[length] = (GlobalNumber)(indices.size() - length - 1);
 	}
 
 	// The next row of indices and values (from positions pi and pv), as triplets of the row i

@@ -1941,6 +1941,73 @@ without (x0.5: twice faster). Scripts and logs: `build/bench_repro/` (`run.sh`),
   solve of HArDCore3D 32^3-48^3 k=1-2 (2026-10-08, Done), so about x1.4-1.6 for `on-any-nthreads` there, fewer
   iterations aside (not measured beyond the caps).
 
+2026-12-09, the setup on several processes slower than on one (Code_Aster, "Code_Aster" below), plugged in, `-bind-to
+none` as `run_aster`. Code_Aster's systems through the PETSc preconditioner: its cube (167k DoFs, dumped on 2
+processes, `build/prof_aster/run.sh`) and its beam refined twice (the "plate", 321k DoFs, through Code_Aster:
+`~/code/fhhos4-aster/bench/run.sh beam 2`). Timers per step (`scripts/perf/Prof.h`, `build/prof_aster/instrument_mpi*.py`
+for the distributed steps). Library setup of rank 0 (s), processes x threads; ratios: time after / before (x0.75 =
+faster):
+- Where the time went, the cube on 2 x 4 against 1 x 8 (0.67 against 0.49 s): the condensed matrix 0.23-0.26 against
+  0.09 s, of which the local condensation 0.04 s and `AssembleFromLocalRows()` 0.18-0.21 s (`Diag` 0.14, `Offd`
+  0.05-0.08: each row rebuilt twice, sorted, through the chunks of `BuildByRows()`, 37k pages of fresh memory per
+  rank); `RowsWithGhosts()` 0.06-0.09 s, which one process doesn't have (the rows of the finest level in global
+  columns, `GlobalColumns()`, then back to local ones by a search per non-zero). The ranks are balanced (the same
+  steps take the same times on both). The beam on 2 x 4 against 1 x 8 (1.01 against 0.65 s, after the first change
+  below): `RowsWithGhosts()` 0.22 s (110k pages per rank), the condensed matrix 0.20-0.22 against 0.125 s, the
+  distributed prolongation 0.05 s; the rest alike.
+- `AssembleFromLocalRows()`: the rows that receive none and whose columns increase in the numbering of the blocks (most
+  of them) copied as they are, `Diag` a prefix; the sizes first, then `Diag` and `Offd` written in place in one pass.
+  0.18-0.21 -> 0.06-0.07 s on the finest level, 0.03-0.04 -> 0.01 s on the coarse ones. `RowsWithGhosts()`: a table of
+  the columns of `Diag` and `Offd` in the target map (one search per entity), only the rows sent in global columns, the
+  rows written in place in their order (increasing for a level's operator: sorted only otherwise): 0.09 -> 0.03-0.045 s
+  on the cube (25k -> 9.5k pages).
+- Part of each gain moves to the next steps, which now fault the pages the old chunks left free (e.g. the cube's block
+  extraction 0.05 -> 0.08 s after the first change; after the second, `RowsWithGhosts()`'s 0.057 s saved come back in
+  the waits of the next exchange and the distributed prolongation). Cube, interleaved, 2 x 4: 0.62-0.70 -> 0.51-0.58
+  (first change) and 0.57-0.61 s (both), x0.8-0.9; 1 x 8: 0.39-0.45 s.
+- The beam through Code_Aster, interleaved, both versions preloaded alike (`LD_PRELOAD`: preloading one only cost it
+  ~0.07 s and 0.1 GB, on one process too):
+
+  | Beam, 321k DoFs | Before | `AssembleFromLocalRows()` | Both | Ratio (both) |
+  |---|---|---|---|---|
+  | 1 x 8 | 0.74, 0.75 | 0.70, 1.00 (the same code) | | |
+  | 2 x 4 | 1.40, 1.19 | 0.98, 0.91, 0.89, 0.90 | 0.75, 0.76 | x0.54-0.64 |
+  | 4 x 2 | 1.35, 1.31 | 0.86, 0.96, 1.13, 1.02 | 0.87, 1.02 | x0.65-0.78 |
+
+  On 2 processes the setup is now that of one process; on 4 still x1.2-1.4 of it. Iterations unchanged (37 on one
+  process, 38 on several).
+- Exact: the solutions bit-identical on the cube (2 processes, each rank's `x`, `-pc_fhhos4_reproducibility
+  on-fixed-nthreads`: the coarse matrix factorized on rank 0); the beam's |u| identical to its 11 printed digits in the
+  same mode (before, after: 36 iterations). In the default mode MUMPS varies from run to run on several processes (a
+  beam run of 37 iterations against 38, 4-process runs of the same version differing in the 8th digit).
+- The cluster's round of 2026-11-22 (job 3113388, `8f57486b`, Cube-tet `-s fcglibuamg`, the same library path) had it:
+  setup on 2 x 16 slower than on 1 x 32 (k=2 n=32 0.83 against 0.51 s, k=0 n=64 1.19 against 1.09), unremarked: that
+  round compared p x 1 with 1 x p, where the processes win (sequential aggregation, NUMA), and its timers
+  (`build/prof_omp2/`) had none in the distributed steps. Rank 0's table, k=2 n=32: library setup minus the multigrid's
+  1 x 32 0.19-0.20 s, 2 x 16 0.53-0.57 (79k-101k page faults against 35k-38k, on half the rows), 4 x 8 0.37-0.46, 8 x 4
+  0.30-0.33, 16 x 2 0.26-0.28, 32 x 1 0.16; the multigrid's 0.30 / 0.28-0.29 / 0.19 / 0.18 / 0.16 / 0.16. At k=0 n=64
+  (a condensed matrix of 1 x 1 blocks) 0.14 s on 1 x 32 against 0.19 on 2 x 16.
+- Why one thread per process escapes it: false sharing. Cube-tet k=2 n=12, `build-mpi`'s program with the library of
+  `0bbf5716` instrumented and preloaded (`build/prof_why/`: `run.sh`, `runs/`), plugged in, 2 runs each. On 2
+  processes, the old `AssembleFromLocalRows()`'s `Offd` pass took 0.016 s on 1 thread, 0.043-0.047 on 2, 0.033-0.035
+  on 4, without page faults: `ThreadLocal` stores the threads' values side by side (`vector<T>`), so the headers of the
+  threads' `vector`s, written at each `push_back`, share cache lines. Each value padded to 64 bytes (`alignas(64)`, in
+  that copy only), rank 0, s:
+
+  | Processes x threads | Setup | Condensed matrix | `Diag` | `Offd` |
+  |---|---|---|---|---|
+  | 2 x 1 | 0.251-0.255 -> 0.249 | 0.152-0.156 -> 0.148-0.153 | 0.075-0.082 -> 0.073-0.078 | 0.016 -> 0.016 |
+  | 2 x 2 | 0.218-0.229 -> 0.176-0.188 | 0.129-0.142 -> 0.087-0.096 | 0.048-0.057 -> 0.041 | 0.043-0.047 -> 0.010 |
+  | 2 x 4 | 0.197-0.218 -> 0.148-0.150 | 0.106-0.110 -> 0.054-0.057 | 0.048-0.050 -> 0.024-0.025 | 0.033-0.035 -> 0.006-0.007 |
+  | 4 x 2 | 0.168-0.169 -> 0.135-0.150 | 0.060-0.082 -> 0.053-0.064 | 0.030-0.036 -> 0.024-0.027 | 0.010-0.018 -> 0.006-0.008 |
+  | 8 x 1 | 0.144-0.150 -> 0.142-0.150 | 0.072-0.074 -> 0.061-0.064 | 0.030-0.031 -> 0.027-0.029 | 0.008-0.009 -> 0.007 |
+
+  1 x 8 unchanged (setup 0.097-0.101 -> 0.099-0.102). Run without `BLIS_NUM_THREADS=1` (`docs/mpi.md`): with threads,
+  ~0.03 s of the coarse solver's setup in both variants alike, and the solves not comparable. The current code
+  (`build-mpi`, not preloaded), 2 x 4: setup 0.129 s. One thread per process shares no line: the cluster's 32 x 1 had
+  none of it, its 2 x 16 sixteen threads per process across two CCDs. Left: the distributed local condensation doesn't
+  scale with the threads either (2 x 1 0.027 s, 2 x 4 0.022-0.025; 1 x 8 0.021 s for twice the rows): not looked at.
+
 Next ideas:
 1. **The memory per process** (2026-10-28 above), by expected gain:
    - `A`, `Acons` and `Astab` of the cells: done (2026-10-29 above). What stays of the local matrices: `P` (1.25 KB per
@@ -1959,8 +2026,14 @@ Next ideas:
    coarsest level (MUMPS on all the processes), cost latency; agglomerate the levels with few rows per process (as
    hypre, AGMG), and factorize the coarsest level on a subset of the processes. On 4 processes, the coarse matrix
    gathered on one (the reproducible modes) made the solve x0.33-0.64 (2026-11-26 above).
-4. `AssembleFromLocalRows()` still sorts the rows of both `Diag` and `Offd` (two passes on the rows); `BuildByRows()`
-   copies each matrix twice (chunks, then the matrix).
+4. The setup on 4 processes, still x1.2-1.4 of one process's on Code_Aster's beam (2026-12-09 above: done for
+   `AssembleFromLocalRows()` and `RowsWithGhosts()`): not broken down on 4 processes. The steps one process doesn't
+   have (the distributed prolongation, the renumbering of the passes), and the fresh memory of the setup (~75-85k pages
+   per rank on the cube on 2 processes): the gains of a step that allocates less partly move to the next ones.
+   First: `ThreadLocal`'s values padded to a cache line (2026-12-09 above: the false sharing of the old
+   `AssembleFromLocalRows()`). The new one mostly copies rows, but the other loops that `push_back` into per-thread
+   vectors share the same lines (`Multiply()`'s rows, the condensation's, the coarsening passes', `ThreadLocalCoeffs`
+   of the assembly); 1 x 8 at k=2 n=12 didn't change, 32 threads (the cluster) not measured.
 
 ## Current profile (U-AMG; parallel: 16 threads, the default before 2026-10-08)
 
@@ -2202,7 +2275,9 @@ fewer bytes read, not more parallelism.
   the threshold `ParallelOrderMinLevelSize` (1024, set on the laptop's 8 threads) on 32 threads: 256, 1024 and 4096 in
   one tree (an environment variable read by the instrumented copy); from the results, whether the opt-in split of the
   greedy among the threads is worth it (Next ideas, "The aggregation in parallel"); (5) the other changes above, on
-  32 threads.
+  32 threads; (6) the setup on few processes of many threads (Distributed memory, 2026-12-09): k=2 n=32 on 1 x 32,
+  2 x 16, 4 x 8 before and after it, with the distributed timers (`build/prof_aster/instrument_mpi2.py`) added to
+  `instrument.py`'s.
 - **The condensation, 1.7x on 8 threads** (0.14 / 0.08 s at n=48) — to profile: its sequential part is not known (its
   loops are parallel; the per-cell heap allocations of Eigen's dense blocks, `_W`'s outer index zero-filled by Eigen?).
 - **`BuildByRows()`'s chunks** (the products, the chaining of P, 3.0x on 8 threads): each chunk's vectors grow by
@@ -3115,8 +3190,9 @@ on several processes too: the accuracy of a condition number of 3.5e9).
   faster than MUMPS on the cube (its time x0.67 to x0.83 of MUMPS's) and slower on the plate (x1.18 to x1.40); its
   iterations barely move (cube 16-17, plate 34 -> 37-38). Each process adds ~0.5 GB (Code_Aster's own). Where several
   processes should pay, sizes beyond one process's memory, is beyond this machine's 13 GB.
-- The library's setup is slower on 2 and 4 processes than on one (plate 0.78 -> 1.16-1.29 s, cube 0.47 -> 0.73-0.75 s;
-  not broken down). fhhos4's factorization time (Code_Aster's conversion, the adapter per matrix, the extraction of the
+- The library's setup is slower on 2 and 4 processes than on one (plate 0.78 -> 1.16-1.29 s, cube 0.47 -> 0.73-0.75 s).
+  Broken down and reduced on 2026-12-09 ("Distributed memory (MPI)"): the plate on 2 processes now at one process's
+  setup (0.75 s), on 4 at x1.2-1.4 of it. fhhos4's factorization time (Code_Aster's conversion, the adapter per matrix, the extraction of the
   blocks, the setup): 3.2 s on one process, 3.4-3.6 s on several, on the plate.
 - The adapter's one-time setup divides with the processes (`projectOnHHOSpace()` on each process's DoFs): plate 11.0 ->
   4.1 s on 4 processes.
