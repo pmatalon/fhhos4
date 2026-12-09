@@ -134,8 +134,10 @@ Example invocations for specific experiments/figures live in `reproducibility/*.
   (cout, redirected by the library according to its verbosity). Parallel loops are plain OpenMP
   (`#pragma omp parallel for`); `Parallelism.h` has the thread count (default: all logical cores, but one per
   physical core in the solvers: `SolverThreads`, around the solver section of each program), `ThreadLocal`/
-  `ThreadLocalCoeffs` for per-thread results (e.g. the non-zeros of a matrix being assembled), and `UninitializedVector`
-  for the large arrays a parallel loop writes first (fresh memory: `docs/uamg.md`, "Vectors of the solve").
+  `ThreadLocalCoeffs` for per-thread results (e.g. the non-zeros of a matrix being assembled; each on cache lines of its
+  own, against false sharing: other objects that threads write side by side take
+  `alignas(Parallelism::AlignmentAgainstFalseSharing)`), and `UninitializedVector` for the large arrays a parallel loop
+  writes first (fresh memory: `docs/uamg.md`, "Vectors of the solve").
 
 ## Library (`library/`)
 

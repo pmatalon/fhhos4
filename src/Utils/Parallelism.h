@@ -24,6 +24,14 @@ using namespace std;
 // A parallel loop nested in another one is executed sequentially by the calling thread (OpenMP default).
 namespace Parallelism
 {
+	// The alignment of the objects that different threads write at the same time (ThreadLocal's values, the chunks of
+	// SparseMatrixOps::BuildByRows()), so that they don't share a cache line: a thread writing in a line invalidates it
+	// in the other cores, which then fetch it again at their next access (false sharing). Two lines of 64 bytes (x86-64,
+	// most ARM): the adjacent-line prefetchers fetch lines by pairs; one line of 128 bytes on Apple's M and IBM's POWER.
+	// The standard's std::hardware_destructive_interference_size (C++17) isn't used: 64 with GCC on x86-64 (one line),
+	// and its value follows the compiler's tuning flags (GCC warns when a header uses it, -Winterference-size).
+	inline constexpr size_t AlignmentAgainstFalseSharing = 128;
+
 	// Number of physical cores among the CPUs the calling thread may run on (its affinity: e.g. those of the job, of the
 	// MPI process), each core counted once whatever its number of hardware threads (hyper-threading): the number of
 	// distinct sets of CPUs sharing a core (thread_siblings_list, in /sys on Linux, whatever the numbering of the cores
@@ -252,7 +260,12 @@ template <class T>
 class ThreadLocal
 {
 private:
-	vector<T> _values;
+	// Each value on cache lines of its own: the threads write their values (e.g. the end of a vector at each push_back)
+	struct alignas(Parallelism::AlignmentAgainstFalseSharing) Padded
+	{
+		T Value;
+	};
+	vector<Padded> _values;
 public:
 	// Each value is constructed with the arguments args, by its thread, in parallel: the threads' values (e.g. arrays of
 	// the size of a matrix) are written together, not one after the other by the calling thread, and first by the thread
@@ -266,7 +279,7 @@ public:
 		{
 			#pragma omp parallel for schedule(static, 1) num_threads(nThreads)
 			for (int i = 0; i < nThreads; i++)
-				_values[i] = T(args...);
+				_values[i].Value = T(args...);
 		}
 	}
 
@@ -278,11 +291,25 @@ public:
 	{
 		int threadNumber = Parallelism::ThreadNumber();
 		assert(threadNumber < (int)_values.size());
-		return _values[threadNumber];
+		return _values[threadNumber].Value;
 	}
 
-	typename vector<T>::iterator begin() { return _values.begin(); }
-	typename vector<T>::iterator end()   { return _values.end(); }
+	// Value of the thread number thread
+	T& operator[](int thread)
+	{
+		return _values[thread].Value;
+	}
+
+	// The values, in thread order
+	struct Iterator
+	{
+		typename vector<Padded>::iterator Position;
+		T& operator*() const { return Position->Value; }
+		Iterator& operator++() { ++Position; return *this; }
+		bool operator!=(const Iterator& other) const { return Position != other.Position; }
+	};
+	Iterator begin() { return Iterator{ _values.begin() }; }
+	Iterator end()   { return Iterator{ _values.end() }; }
 };
 
 // Non-zero coefficients of a sparse matrix, added in a parallel loop:

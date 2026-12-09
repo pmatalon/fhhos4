@@ -534,7 +534,7 @@ public:
 					#pragma omp barrier
 					BigNumber position = end;
 					for (int t = 0; t < Parallelism::ThreadNumber(); ++t)
-						position += (claimed.begin() + t)->size();
+						position += claimed[t].size();
 					copy(local.begin(), local.end(), order.begin() + position);
 					if (Parallelism::ThreadNumber() == Parallelism::TeamSize() - 1)
 						newEnd = position + local.size();

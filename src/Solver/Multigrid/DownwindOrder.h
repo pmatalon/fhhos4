@@ -69,10 +69,10 @@ vector<BigNumber> DownwindOrder(const SparseMatrixOf<T>& A, int blockSize, const
 
 	// The upstream block rows of each block row: each thread fills its contiguous range of rows, in order
 	vector<int> nUpstream(nb, 0);
-	vector<vector<BigNumber>> threadUpstream(Parallelism::NThreads());
+	ThreadLocal<vector<BigNumber>> threadUpstream;
 	#pragma omp parallel
 	{
-		vector<BigNumber>& upstream = threadUpstream[Parallelism::ThreadNumber()];
+		vector<BigNumber>& upstream = threadUpstream.Local();
 		auto [begin, end] = Parallelism::ThreadChunk(nb);
 		for (BigNumber I = begin; I < end; ++I)
 		{

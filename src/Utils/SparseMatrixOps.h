@@ -11,9 +11,10 @@ using namespace std;
 // Each row is computed independently of the others, so the results do not depend on the number of threads.
 namespace SparseMatrixOps
 {
-	// Non-zeros of consecutive rows of a matrix under construction, its indices of type Index
+	// Non-zeros of consecutive rows of a matrix under construction, its indices of type Index. On cache lines of its own:
+	// the neighbouring chunks are filled by other threads.
 	template <typename Index = SparseMatrixIndex>
-	struct RowChunkOf
+	struct alignas(Parallelism::AlignmentAgainstFalseSharing) RowChunkOf
 	{
 		vector<Index> RowEnds; // end of each row in Cols and Values
 		vector<Index> Cols;

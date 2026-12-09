@@ -2007,6 +2007,25 @@ faster):
   (`build-mpi`, not preloaded), 2 x 4: setup 0.129 s. One thread per process shares no line: the cluster's 32 x 1 had
   none of it, its 2 x 16 sixteen threads per process across two CCDs. Left: the distributed local condensation doesn't
   scale with the threads either (2 x 1 0.027 s, 2 x 4 0.022-0.025; 1 x 8 0.021 s for twice the rows): not looked at.
+- The padding, on the code after the rewrite above: `ThreadLocal`'s values (B) and also `BuildByRows()`'s chunks, side
+  by side in an array and filled by neighbouring threads (C), on 128 bytes each (`alignas`: the adjacent-line
+  prefetchers fetch lines by pairs). Since, the downwind order's per-thread lists (non-symmetric setup) are a
+  `ThreadLocal` too: not measured. `build/tlpad/` (`bench.sh`, `beam.sh`, `assembly.sh`, `results*.txt`): the
+  library variants preloaded under the same program (`-s fcglibuamg`), interleaved, plugged in, `BLIS_NUM_THREADS=1`;
+  setup (s):
+  - Cube-tet k=0 n=32 (24 it), 8 rounds: 2 x 4 A 0.57-0.63, B 0.44-0.62, C 0.43-0.66 (the last 5 rounds: A 0.60-0.63,
+    B 0.56-0.62, C 0.55-0.56, below A in each); 1 x 8 A 0.44-0.57, B 0.42-0.54, C 0.38-0.49 (C below A in 7 of 8); 4 x 2
+    within the noise; 1 x 1, 2 rounds: A 1.42-1.55, B 1.43-1.54, C 1.54-1.61; the whole program
+    built with the final code (C and the constant), 5 rounds: A 1.34-1.53, final 1.36-1.49, below A in 4: no cost. The whole program built with C
+    against A, 1 x 8, 3 rounds: 0.533-0.538 -> 0.510-0.520.
+  - Cube-tet k=2 n=12 (setup ~0.1 s): within the noise on 1 x 8, 2 x 4, 4 x 2.
+  - Code_Aster's beam, A against C, 3 rounds: 2 x 4 0.88-0.98 against 0.89-1.05, 4 x 2 0.80-0.88 against 0.88-0.89:
+    no gain (the machine slower than in the afternoon: A 0.75-0.76 on 2 x 4 then).
+  - The assembly (`ThreadLocalCoeffs`, one process, 16 threads), elapsed: k=2 n=12 20.8-21.1 -> 20.7-21.0 s, k=0 n=32
+    1.7-2.2 -> 1.8 s: no change.
+  - The iterations, the solves and the beam's |u| unchanged. So, here, at most 4-8% of the setup at k=0 n=32: the
+    rewrite above removed the large case, and the laptop's 8 cores share one L3 (a line moves between them cheaply).
+    On the cluster, 16-32 threads over CCDs and NUMA nodes: not measured.
 
 Next ideas:
 1. **The memory per process** (2026-10-28 above), by expected gain:
@@ -2030,10 +2049,7 @@ Next ideas:
    `AssembleFromLocalRows()` and `RowsWithGhosts()`): not broken down on 4 processes. The steps one process doesn't
    have (the distributed prolongation, the renumbering of the passes), and the fresh memory of the setup (~75-85k pages
    per rank on the cube on 2 processes): the gains of a step that allocates less partly move to the next ones.
-   First: `ThreadLocal`'s values padded to a cache line (2026-12-09 above: the false sharing of the old
-   `AssembleFromLocalRows()`). The new one mostly copies rows, but the other loops that `push_back` into per-thread
-   vectors share the same lines (`Multiply()`'s rows, the condensation's, the coarsening passes', `ThreadLocalCoeffs`
-   of the assembly); 1 x 8 at k=2 n=12 didn't change, 32 threads (the cluster) not measured.
+   `ThreadLocal`'s values and `BuildByRows()`'s chunks padded since (2026-12-09 above): 4-8% here at most.
 
 ## Current profile (U-AMG; parallel: 16 threads, the default before 2026-10-08)
 
@@ -2277,13 +2293,15 @@ fewer bytes read, not more parallelism.
   greedy among the threads is worth it (Next ideas, "The aggregation in parallel"); (5) the other changes above, on
   32 threads; (6) the setup on few processes of many threads (Distributed memory, 2026-12-09): k=2 n=32 on 1 x 32,
   2 x 16, 4 x 8 before and after it, with the distributed timers (`build/prof_aster/instrument_mpi2.py`) added to
-  `instrument.py`'s.
+  `instrument.py`'s, and the padding of `ThreadLocal` and of `BuildByRows()`'s chunks against none on 1 x 32 and
+  2 x 16 (Distributed memory, 2026-12-09: 4-8% on the laptop's 8 cores).
 - **The condensation, 1.7x on 8 threads** (0.14 / 0.08 s at n=48) — to profile: its sequential part is not known (its
   loops are parallel; the per-cell heap allocations of Eigen's dense blocks, `_W`'s outer index zero-filled by Eigen?).
 - **`BuildByRows()`'s chunks** (the products, the chaining of P, 3.0x on 8 threads): each chunk's vectors grow by
   `push_back()` (reallocations: about twice the final bytes written, and fresh memory), then are copied into the
   matrix. A symbolic pass (the sizes of the rows) would write the matrix once, at the cost of a second pass over the
-  products' rows: to measure.
+  products' rows: to measure. The chunks are padded against false sharing since 2026-12-09 (Distributed memory): its
+  3.0x not measured again.
 
 0. **Faster transfers by the prolongations of the passes at degree 0** — estimated, medium effort. Since 2026-10-22 the
    levels with blocks keep the prolongations of their passes (see "Transfers by the prolongations of the passes" in
