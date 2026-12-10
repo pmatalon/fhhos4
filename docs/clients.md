@@ -130,8 +130,8 @@ order (`PCFHHOS4SetIS()`, composed by petsc4py). One process, or several with a 
   `KSP_UTIL` (the setup builds it) and passes the tolerances in a pre-solve hook (`KSPSetPreSolve()`). Not the norm type: with `-ksp_type fcg`, `-ksp_norm_type unpreconditioned`, else
   `RESI_RELA` applies to FCG's preconditioned residual (the beam `ssnv303e`: 1e-6 of it is 2e-2 of the true one). After
   the solve, Code_Aster checks the true residual against `sqrt(RESI_RELA)`, in its linear operators only (hidden
-  keyword `RESI_RELA_PC`, -1 in `STAT_NON_LINE`: `c_solveur.py`; `apmain.F90`, error `PETSC_16`). With `preonly`, a
-  solve of the library that does not converge is not reported (PETSc's `CONVERGED_ITS`).
+  keyword `RESI_RELA_PC`, -1 in `STAT_NON_LINE`: `c_solveur.py`; `apmain.F90`, error `PETSC_16`). With `preonly`,
+  `-pc_fhhos4_cycles` cycles, reported `CONVERGED_ITS` as for any PETSc preconditioner.
 - Code_Aster sets OpenBLAS's threads itself (`openblas_set_num_threads()` in `libbibfor`, to `ncpus`): on several
   processes the library's MUMPS (one OpenMP thread) would hang in OpenBLAS's products; the library sets OpenBLAS to
   one thread around MUMPS's calls (`docs/mpi.md`).
