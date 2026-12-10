@@ -2073,6 +2073,11 @@ preloaded alike (`LD_PRELOAD`), interleaved, 3 rounds. Timers: `build/prof_mp/` 
   Iterations unchanged (37 on one process, 38 on several; one run of 36 before, MUMPS's variance); in the reproducible
   mode 36 iterations and |u| identical to its 11 printed digits on 2 x 4 and 4 x 2, and the cube's solutions (2 x 4,
   each rank's `x`, `build/prof_aster/run.sh` with `SAVE`) bit-identical. `solutions.sh` (one process): 78 runs `OK`.
+- MPI only, the beam (`runs/mpionly`, after the commit, the same variants, 3 rounds): 2 x 1 1.71, 1.49, 1.51 -> 1.27,
+  1.25, 1.26 (x0.74-0.85); 4 x 1 0.90, 1.02, 0.94 -> 0.84, 0.74, 0.81 (x0.79-0.93), below in each round. 2 x 1 / 4 x 1:
+  the condensed matrix 0.38 -> 0.23 / 0.20 -> 0.12, `RowsWithGhosts()` 0.051 -> 0.008 / 0.034 -> 0.013, the renumbering
+  0.049 -> 0.003 / 0.025 -> 0.002, the distributed prolongation 0.071 -> 0.051 / 0.040 -> 0.031; the block extraction
+  0.34 -> 0.37 / 0.20 -> 0.18. 36-38 iterations (MUMPS's variance).
 - The cube in the program (`runs/fixB`), before -> after: 2 x 1 0.19-0.22 -> 0.174-0.176 (x0.8-0.9); 2 x 4 0.122-0.137
   -> 0.126-0.135, 1 x 8 0.102-0.126 -> 0.095-0.108, 4 x 2 0.120-0.126 -> 0.125-0.135, 8 x 1 0.131-0.161 -> 0.120-0.131:
   the noise. The condensed matrix x0.6-0.75 (2 x 4 0.042-0.050 -> 0.028-0.037, 2 x 1 0.099-0.106 -> 0.063-0.065, 8 x 1
@@ -2112,7 +2117,7 @@ Next ideas:
    hypre, AGMG), and factorize the coarsest level on a subset of the processes. On 4 processes, the coarse matrix
    gathered on one (the reproducible modes) made the solve x0.33-0.64 (2026-11-26 above).
 4. The fresh memory of the setup on several processes (2026-12-10 above): the steps only it has are now x0.1-0.7 of
-   theirs, the beam's setup x0.83-0.94 (x0.96-0.98 in a noisier batch); part of the time saved moved to the steps
+   theirs, the beam's setup x0.83-0.94 (x0.96-0.98 in a noisier batch), x0.74-0.93 on MPI only; part of the time saved moved to the steps
    after, which fault the pages these left free (148k per rank on the beam on 2 x 4). Fewer fresh bytes in total: the
    buffers of the levels reused, the column indices of `W` once per cell instead of per row (a third of its bytes), the
    transpose of `A_TF`. The distributed block extraction, 0.15-0.20 s per rank on the beam.
