@@ -158,7 +158,13 @@ public:
 	// A = A_FF - A_FT A_TT^{-1} A_TF, both triangles. lower: A_FF read from its lower triangular part (symmetric system).
 	SparseMatrix CondensedMatrix(const SparseMatrix& A_FF, bool lower) const
 	{
-		return AddProduct(A_FF, lower, -1);
+		return AddProduct(ProductRows(*this, A_FF, lower, -1), 0, _A_FT.rows());
+	}
+
+	// The rows [first, end) of CondensedMatrix(A_FF, lower)
+	SparseMatrix CondensedMatrixRows(const SparseMatrix& A_FF, bool lower, BigNumber first, BigNumber end) const
+	{
+		return AddProduct(ProductRows(*this, A_FF, lower, -1), first, end);
 	}
 
 	// A_TT^{-1} b_T, by the factorizations of the blocks (the steps of Eigen's LLT::solve() and PartialPivLU::solve())
@@ -202,119 +208,103 @@ public:
 		return invA_TT_b_T - _W * x_F;
 	}
 
-private:
-	// M + sign A_FT W, M read in full or from its lower triangular part: in the pattern of M (in full), completed in the
-	// rows where A_FT W has other columns (couplings of the faces of a cell that are zero in M, e.g. dropped by its
-	// assembly), whose coefficients are then 0 + sign (A_FT W)(i, j), as in the sum of the global products
-	SparseMatrix AddProduct(const SparseMatrix& M, bool lower, int sign) const
+public:
+	// The rows of M + sign A_FT W, M read in full or from its lower triangular part (lower), one at a time: in the pattern
+	// of M (in full), completed in the rows where A_FT W has other columns (couplings of the faces of a cell that are zero
+	// in M, e.g. dropped by its assembly), whose coefficients are then 0 + sign (A_FT W)(i, j), as in the sum of the global
+	// products. Each thread computes its rows with a Work of its own. M may have fewer rows than A_FT (read in full): the
+	// others are empty (the faces of other processes, see DistributedStaticCondensation).
+	class ProductRows
 	{
-		// M may have fewer rows than A_FT (read in full): the others are empty (the faces of other processes, see
-		// DistributedStaticCondensation)
-		assert((M.rows() == _A_FT.rows() || (M.rows() < _A_FT.rows() && !lower)) && M.cols() == _W.cols());
-		BigNumber n = _A_FT.rows();
-		BigNumber nRowsOfM = M.rows();
-		// lower: row i of Mt, the part of column i of M under the diagonal, gives the part of row i above it (only that part
-		// transposed: M may be given in full)
-		SparseMatrix Mt;
-		if (lower)
-			Mt = SparseMatrixOps::TransposeIf(M, [](BigNumber i, SparseMatrixIndex j) { return j < (SparseMatrixIndex)i; });
-		// The row i of M in full: [begin1, end1) in M, [begin2, end2) in Mt (empty if !lower)
-		auto rowOfM = [&](BigNumber i, SparseMatrixIndex& begin1, SparseMatrixIndex& end1, SparseMatrixIndex& begin2, SparseMatrixIndex& end2)
+	public:
+		// The work arrays of a thread
+		struct Work
 		{
-			begin1 = i < nRowsOfM ? M.outerIndexPtr()[i] : 0;
-			end1 = i < nRowsOfM ? M.outerIndexPtr()[i + 1] : 0;
-			begin2 = end2 = 0;
+			vector<SparseMatrixIndex> Positions; // in the row, -1 if absent (all -1 between the rows)
+			vector<SparseMatrixIndex> ExtraColumns;
+			vector<double> Products;
+			vector<SparseMatrixIndex> CellPositions; // of the columns of the current cell in the row
+			vector<double> CellProducts;             // the products on these columns, contiguous
+			vector<pair<SparseMatrixIndex, double>> CompletedRow;
+
+			Work() = default;
+			explicit Work(BigNumber nCols) : Positions((size_t)nCols, -1) {}
+		};
+
+	private:
+		const StaticCondensation& _condensation;
+		const SparseMatrix& _M;
+		bool _lower;
+		int _sign;
+		// lower: row i of _Mt, the part of column i of M under the diagonal, gives the part of row i above it (only that
+		// part transposed: M may be given in full)
+		SparseMatrix _Mt;
+
+	public:
+		ProductRows(const StaticCondensation& condensation, const SparseMatrix& M, bool lower, int sign)
+			: _condensation(condensation), _M(M), _lower(lower), _sign(sign)
+		{
+			assert((M.rows() == condensation._A_FT.rows() || (M.rows() < condensation._A_FT.rows() && !lower)) && M.cols() == condensation._W.cols());
 			if (lower)
-			{
-				end1 = upper_bound(M.innerIndexPtr() + begin1, M.innerIndexPtr() + end1, (SparseMatrixIndex)i) - M.innerIndexPtr();
-				begin2 = Mt.outerIndexPtr()[i];
-				end2 = Mt.outerIndexPtr()[i + 1];
-			}
-		};
+				_Mt = SparseMatrixOps::TransposeIf(M, [](BigNumber i, SparseMatrixIndex j) { return j < (SparseMatrixIndex)i; });
+		}
 
-		ThreadLocal<vector<SparseMatrixIndex>> positions((size_t)M.cols(), (SparseMatrixIndex)-1); // in the row of S, -1 if absent
-		ThreadLocal<vector<SparseMatrixIndex>> extraColumns;
-		// The columns of the row i of A_FT W that are not in the row of M, in extra (unsorted). pos: all -1 before and after.
-		auto extraColumnsOf = [&](BigNumber i, SparseMatrixIndex begin1, SparseMatrixIndex end1, SparseMatrixIndex begin2, SparseMatrixIndex end2, vector<SparseMatrixIndex>& pos, vector<SparseMatrixIndex>& extra)
-		{
-			for (SparseMatrixIndex k = begin1; k < end1; ++k)
-				pos[M.innerIndexPtr()[k]] = 0;
-			for (SparseMatrixIndex k = begin2; k < end2; ++k)
-				pos[Mt.innerIndexPtr()[k]] = 0;
-			extra.clear();
-			BigNumber currentCell = (BigNumber)-1;
-			for (SparseMatrix::InnerIterator a(_A_FT, i); a; ++a)
-			{
-				if ((BigNumber)a.col() / _blockSize == currentCell) // the rows of W of a cell have the same columns
-					continue;
-				currentCell = a.col() / _blockSize;
-				for (SparseMatrixIndex k = _W.outerIndexPtr()[a.col()]; k < _W.outerIndexPtr()[a.col() + 1]; ++k)
-				{
-					SparseMatrixIndex col = _W.innerIndexPtr()[k];
-					if (pos[col] < 0)
-					{
-						pos[col] = 0;
-						extra.push_back(col);
-					}
-				}
-			}
-			for (SparseMatrixIndex k = begin1; k < end1; ++k)
-				pos[M.innerIndexPtr()[k]] = -1;
-			for (SparseMatrixIndex k = begin2; k < end2; ++k)
-				pos[Mt.innerIndexPtr()[k]] = -1;
-			for (SparseMatrixIndex col : extra)
-				pos[col] = -1;
-		};
+		BigNumber Cols() const { return _M.cols(); }
 
-		// Sizes of the rows
-		SparseMatrix S(n, M.cols());
-		SparseMatrixIndex* outer = S.outerIndexPtr();
-		#pragma omp parallel for schedule(dynamic, 1024)
-		for (BigNumber i = 0; i < n; ++i)
+		// The size of the row i
+		SparseMatrixIndex Size(BigNumber i, Work& work) const
 		{
 			SparseMatrixIndex begin1, end1, begin2, end2;
-			rowOfM(i, begin1, end1, begin2, end2);
-			vector<SparseMatrixIndex>& extra = extraColumns.Local();
-			extraColumnsOf(i, begin1, end1, begin2, end2, positions.Local(), extra);
-			outer[i + 1] = (end1 - begin1) + (end2 - begin2) + extra.size();
+			RowOfM(i, begin1, end1, begin2, end2);
+			ExtraColumnsOf(i, begin1, end1, begin2, end2, work.Positions, work.ExtraColumns);
+			return (end1 - begin1) + (end2 - begin2) + work.ExtraColumns.size();
 		}
-		outer[0] = 0;
-		for (BigNumber i = 0; i < n; ++i)
-			outer[i + 1] += outer[i];
-		S.resizeNonZeros(outer[n]);
 
-		ThreadLocal<vector<double>> products;
-		ThreadLocal<vector<SparseMatrixIndex>> cellPositions; // of the columns of the current cell in the row of S
-		ThreadLocal<vector<double>> cellProducts;             // the products on these columns, contiguous
-		ThreadLocal<vector<pair<SparseMatrixIndex, double>>> completedRows;
-		#pragma omp parallel for schedule(dynamic, 1024)
-		for (BigNumber i = 0; i < n; ++i)
+		// The columns of the row i, sorted
+		void Columns(BigNumber i, vector<SparseMatrixIndex>& cols, Work& work) const
 		{
-			vector<SparseMatrixIndex>& pos = positions.Local();
-			vector<double>& p = products.Local();
-			vector<SparseMatrixIndex>& cellPos = cellPositions.Local();
-			vector<double>& cellP = cellProducts.Local();
+			SparseMatrixIndex begin1, end1, begin2, end2;
+			RowOfM(i, begin1, end1, begin2, end2);
+			cols.assign(_M.innerIndexPtr() + begin1, _M.innerIndexPtr() + end1);
+			if (_lower)
+				cols.insert(cols.end(), _Mt.innerIndexPtr() + begin2, _Mt.innerIndexPtr() + end2);
+			ExtraColumnsOf(i, begin1, end1, begin2, end2, work.Positions, work.ExtraColumns);
+			if (!work.ExtraColumns.empty())
+			{
+				cols.insert(cols.end(), work.ExtraColumns.begin(), work.ExtraColumns.end());
+				sort(cols.begin(), cols.end());
+			}
+		}
+
+		// The row i, of size Size(i), written in cols and values
+		void Compute(BigNumber i, SparseMatrixIndex size, SparseMatrixIndex* cols, double* values, Work& work) const
+		{
+			const SparseMatrix& M = _M;
+			const SparseMatrix& Mt = _Mt;
+			const SparseMatrix& A_FT = _condensation._A_FT;
+			const SparseMatrix& W = _condensation._W;
+			int blockSize = _condensation._blockSize;
+			vector<SparseMatrixIndex>& pos = work.Positions;
+			vector<double>& p = work.Products;
+			vector<SparseMatrixIndex>& cellPos = work.CellPositions;
+			vector<double>& cellP = work.CellProducts;
 
 			// The row of M, completed by the other columns of A_FT W (zeros of M), sorted
 			SparseMatrixIndex begin1, end1, begin2, end2;
-			rowOfM(i, begin1, end1, begin2, end2);
-			SparseMatrixIndex first = outer[i];
-			SparseMatrixIndex* cols = S.innerIndexPtr() + first;
-			double* values = S.valuePtr() + first;
+			RowOfM(i, begin1, end1, begin2, end2);
 			copy(M.innerIndexPtr() + begin1, M.innerIndexPtr() + end1, cols);
 			copy(M.valuePtr() + begin1, M.valuePtr() + end1, values);
-			if (lower)
+			if (_lower)
 			{
 				copy(Mt.innerIndexPtr() + begin2, Mt.innerIndexPtr() + end2, cols + (end1 - begin1));
 				copy(Mt.valuePtr() + begin2, Mt.valuePtr() + end2, values + (end1 - begin1));
 			}
 			SparseMatrixIndex sizeOfM = (end1 - begin1) + (end2 - begin2);
-			SparseMatrixIndex size = outer[i + 1] - first;
 			if (size > sizeOfM)
 			{
-				vector<SparseMatrixIndex>& extra = extraColumns.Local();
-				extraColumnsOf(i, begin1, end1, begin2, end2, pos, extra);
-				vector<pair<SparseMatrixIndex, double>>& row = completedRows.Local();
+				vector<SparseMatrixIndex>& extra = work.ExtraColumns;
+				ExtraColumnsOf(i, begin1, end1, begin2, end2, pos, extra);
+				vector<pair<SparseMatrixIndex, double>>& row = work.CompletedRow;
 				row.clear();
 				for (SparseMatrixIndex k = 0; k < sizeOfM; ++k)
 					row.push_back({ cols[k], values[k] });
@@ -334,22 +324,22 @@ private:
 			// The columns c of a cell (contiguous in the row of A_FT) have rows of W on the same columns: their products
 			// are summed on these columns gathered from p, contiguous, then scattered back (the same sums, in the same order)
 			p.assign(size, 0.0);
-			for (SparseMatrix::InnerIterator a(_A_FT, i); a; )
+			for (SparseMatrix::InnerIterator a(A_FT, i); a; )
 			{
-				BigNumber cell = a.col() / _blockSize;
-				SparseMatrixIndex start = _W.outerIndexPtr()[a.col()];
-				SparseMatrixIndex m = _W.outerIndexPtr()[a.col() + 1] - start;
+				BigNumber cell = a.col() / blockSize;
+				SparseMatrixIndex start = W.outerIndexPtr()[a.col()];
+				SparseMatrixIndex m = W.outerIndexPtr()[a.col() + 1] - start;
 				cellPos.resize(m);
 				cellP.resize(m);
 				for (SparseMatrixIndex j = 0; j < m; ++j)
 				{
-					cellPos[j] = pos[_W.innerIndexPtr()[start + j]];
+					cellPos[j] = pos[W.innerIndexPtr()[start + j]];
 					cellP[j] = p[cellPos[j]];
 				}
 				double* sums = cellP.data();
-				for (; a && (BigNumber)a.col() / _blockSize == cell; ++a)
+				for (; a && (BigNumber)a.col() / blockSize == cell; ++a)
 				{
-					const double* w = _W.valuePtr() + _W.outerIndexPtr()[a.col()];
+					const double* w = W.valuePtr() + W.outerIndexPtr()[a.col()];
 					double value = a.value();
 					for (SparseMatrixIndex j = 0; j < m; ++j)
 						sums[j] += w[j] * value;
@@ -359,10 +349,82 @@ private:
 			}
 			for (SparseMatrixIndex k = 0; k < size; ++k)
 			{
-				values[k] = sign < 0 ? values[k] - p[k] : values[k] + p[k];
+				values[k] = _sign < 0 ? values[k] - p[k] : values[k] + p[k];
 				pos[cols[k]] = -1;
 			}
 		}
+
+	private:
+		// The row i of M in full: [begin1, end1) in M, [begin2, end2) in Mt (empty if !lower)
+		void RowOfM(BigNumber i, SparseMatrixIndex& begin1, SparseMatrixIndex& end1, SparseMatrixIndex& begin2, SparseMatrixIndex& end2) const
+		{
+			const SparseMatrix& M = _M;
+			BigNumber nRowsOfM = M.rows();
+			begin1 = i < nRowsOfM ? M.outerIndexPtr()[i] : 0;
+			end1 = i < nRowsOfM ? M.outerIndexPtr()[i + 1] : 0;
+			begin2 = end2 = 0;
+			if (_lower)
+			{
+				end1 = upper_bound(M.innerIndexPtr() + begin1, M.innerIndexPtr() + end1, (SparseMatrixIndex)i) - M.innerIndexPtr();
+				begin2 = _Mt.outerIndexPtr()[i];
+				end2 = _Mt.outerIndexPtr()[i + 1];
+			}
+		}
+
+		// The columns of the row i of A_FT W that are not in the row of M, in extra (unsorted). pos: all -1 before and after.
+		void ExtraColumnsOf(BigNumber i, SparseMatrixIndex begin1, SparseMatrixIndex end1, SparseMatrixIndex begin2, SparseMatrixIndex end2, vector<SparseMatrixIndex>& pos, vector<SparseMatrixIndex>& extra) const
+		{
+			const SparseMatrix& M = _M;
+			const SparseMatrix& W = _condensation._W;
+			int blockSize = _condensation._blockSize;
+			for (SparseMatrixIndex k = begin1; k < end1; ++k)
+				pos[M.innerIndexPtr()[k]] = 0;
+			for (SparseMatrixIndex k = begin2; k < end2; ++k)
+				pos[_Mt.innerIndexPtr()[k]] = 0;
+			extra.clear();
+			BigNumber currentCell = (BigNumber)-1;
+			for (SparseMatrix::InnerIterator a(_condensation._A_FT, i); a; ++a)
+			{
+				if ((BigNumber)a.col() / blockSize == currentCell) // the rows of W of a cell have the same columns
+					continue;
+				currentCell = a.col() / blockSize;
+				for (SparseMatrixIndex k = W.outerIndexPtr()[a.col()]; k < W.outerIndexPtr()[a.col() + 1]; ++k)
+				{
+					SparseMatrixIndex col = W.innerIndexPtr()[k];
+					if (pos[col] < 0)
+					{
+						pos[col] = 0;
+						extra.push_back(col);
+					}
+				}
+			}
+			for (SparseMatrixIndex k = begin1; k < end1; ++k)
+				pos[M.innerIndexPtr()[k]] = -1;
+			for (SparseMatrixIndex k = begin2; k < end2; ++k)
+				pos[_Mt.innerIndexPtr()[k]] = -1;
+			for (SparseMatrixIndex col : extra)
+				pos[col] = -1;
+		}
+	};
+
+private:
+	// The rows [first, end) of rows: their sizes, then their values, in parallel
+	static SparseMatrix AddProduct(const ProductRows& rows, BigNumber first, BigNumber end)
+	{
+		BigNumber n = end - first;
+		ThreadLocal<ProductRows::Work> work(rows.Cols());
+		SparseMatrix S(n, rows.Cols());
+		SparseMatrixIndex* outer = S.outerIndexPtr();
+		#pragma omp parallel for schedule(dynamic, 1024)
+		for (BigNumber i = 0; i < n; ++i)
+			outer[i + 1] = rows.Size(first + i, work.Local());
+		outer[0] = 0;
+		for (BigNumber i = 0; i < n; ++i)
+			outer[i + 1] += outer[i];
+		S.resizeNonZeros(outer[n]);
+		#pragma omp parallel for schedule(dynamic, 1024)
+		for (BigNumber i = 0; i < n; ++i)
+			rows.Compute(first + i, outer[i + 1] - outer[i], S.innerIndexPtr() + outer[i], S.valuePtr() + outer[i], work.Local());
 		return S;
 	}
 };

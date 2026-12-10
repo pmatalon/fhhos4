@@ -93,6 +93,26 @@ public:
 	// Same, the mesh given by the faces of each cell and the cells of each face (increasing)
 	void Decompose(const SparseMatrix& S, const IndexLists& cellFaces, const IndexLists& faceCells, int blockSize, bool symmetric)
 	{
+		Decompose(cellFaces, faceCells, blockSize, symmetric, [&S](BigNumber i, auto f)
+		{
+			for (SparseMatrix::InnerIterator it(S, i); it; ++it)
+				f(it.col(), it.value());
+		});
+	}
+
+	// Same, on several processes: S the rows of the local faces (owned, then ghosts), the owned ones read in place in the
+	// distributed operator
+	void Decompose(const DistributedMatrix::RowsWithGhostsView& S, const IndexLists& cellFaces, const IndexLists& faceCells, int blockSize, bool symmetric)
+	{
+		Decompose(cellFaces, faceCells, blockSize, symmetric, [&S](BigNumber i, auto f) { S.ForEachEntry(i, f); });
+	}
+
+private:
+	// forEachEntry(i, f): f(column, value) for each entry of the row i of S, the column -1 for an entry to skip. Each
+	// coefficient of S_T is written once (no sum): the order of the entries doesn't matter.
+	template <class ForEachEntry>
+	void Decompose(const IndexLists& cellFaces, const IndexLists& faceCells, int blockSize, bool symmetric, ForEachEntry forEachEntry)
+	{
 		int bs = blockSize;
 		Symmetric = symmetric;
 		BigNumber nCells = cellFaces.Size();
@@ -123,20 +143,20 @@ public:
 				for (int r = 0; r < bs; ++r)
 				{
 					BigNumber i = f * bs + r;
-					for (SparseMatrix::InnerIterator it(S, i); it; ++it)
+					forEachEntry(i, [&](SparseMatrixIndex col, double value)
 					{
-						BigNumber j = it.col();
-						if (symmetric && j > i)
-							continue;
+						BigNumber j = col;
+						if (j < 0 || (symmetric && j > i))
+							return;
 						int b = facePos[j / bs];
 						if (b < 0) // face of another cell
-							continue;
+							return;
 						int c = NCommonCells(f, j / bs, t, faceCells);
-						double v = c == 1 ? it.value() : it.value() / c;
+						double v = c == 1 ? value : value / c;
 						ST[(b * bs + j % bs) * N + a * bs + r] = v;
 						if (symmetric)
 							ST[(a * bs + r) * N + b * bs + j % bs] = v;
-					}
+					});
 				}
 			}
 			for (int a = 0; a < n; ++a)
@@ -144,6 +164,7 @@ public:
 		}
 	}
 
+public:
 	// Local matrices of the aggregates of the mesh: S_K = sum_{T in K} P_T^T S_T P_T, where the S_T are cellMatrices
 	// (the local matrices of the cells of the mesh) and P_T the rows of P on the faces of T. P_T is an injection on
 	// the kept faces (rows of the identity), and its rows on the removed faces are read in P: the face prolongations

@@ -6,7 +6,9 @@ Read before changing `Solver/Multigrid/UncondensedAMG/`, `StaticCondensation.h` 
 ## Static condensation by cells (setup from the blocks)
 
 - Computes the rows of `A` in the pattern of `A_FF`, completed (and sorted) only in the rows where `A_FF` lacks
-  couplings of the faces of a cell (zeros dropped by an assembly).
+  couplings of the faces of a cell (zeros dropped by an assembly), one row at a time (`StaticCondensation::ProductRows`):
+  on several processes, the owned rows are computed by the assembly of the distributed matrix, in its blocks
+  (`DistributedStaticCondensation`, `docs/mpi.md`).
 - Keeps the factorizations of the blocks of `A_TT` (ADR-0009) and `A_TT^{-1} A_TF`, and reads `A_FT` at each solve: the
   transpose of `A_TF` (symmetric), or the caller's in place (non-symmetric).
 - The products of a row of `A_FT W`: the columns of each cell gathered into a dense vector, its rows of `W` summed

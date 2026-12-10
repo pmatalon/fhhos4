@@ -44,12 +44,59 @@ public:
 		BigNumber nLocal = faces.NLocal() * _faceBlockSize;
 		assert(A_FF.rows() == faces.NOwned * _faceBlockSize && A_FF.cols() == nLocal);
 		// A_FF - A_FT W on all the local faces (A_FF: 0 on the ghost faces), with the contributions of the cells of the
-		// process only
-		// The condensation of the cells of the process in the pattern of A_FF (StaticCondensation::CondensedMatrix()), whose
-		// rows of the ghosts are empty: only these are completed
-		SparseMatrix localRows = _local.CondensedMatrix(A_FF, false);
-		return DistributedMatrix::AssembleFromLocalRows(_faces, localRows, _faceBlockSize);
+		// process only: the condensation of the cells of the process in the pattern of A_FF
+		// (StaticCondensation::CondensedMatrix()), whose rows of the ghosts are empty: only these are completed. The rows of
+		// the ghosts computed first, sent; those of the owned faces computed by the assembly, written in place in its
+		// blocks (not stored apart: fewer fresh bytes).
+		SparseMatrix ghostRows = _local.CondensedMatrixRows(A_FF, false, faces.NOwned * _faceBlockSize, nLocal);
+		StaticCondensation::ProductRows products(_local, A_FF, false, -1);
+		OwnedRows ownedRows(products, faces.NOwned * _faceBlockSize);
+		return DistributedMatrix::AssembleFromLocalRows(_faces, ownedRows, DistributedMatrix::MatrixRows{ ghostRows }, _faceBlockSize);
 	}
+
+private:
+	// The rows of the owned faces for DistributedMatrix::AssembleFromLocalRows(), computed in the buffers of the thread:
+	// Columns(i) for all the rows (their sizes kept), then Row(i)
+	class OwnedRows
+	{
+	private:
+		struct Buffers
+		{
+			StaticCondensation::ProductRows::Work Work;
+			vector<SparseMatrixIndex> Cols;
+			vector<double> Values;
+
+			Buffers() = default;
+			explicit Buffers(BigNumber nCols) : Work(nCols) {}
+		};
+		const StaticCondensation::ProductRows& _products;
+		mutable vector<SparseMatrixIndex> _sizes;
+		mutable ThreadLocal<Buffers> _buffers;
+
+	public:
+		OwnedRows(const StaticCondensation::ProductRows& products, BigNumber nRows)
+			: _products(products), _sizes((size_t)nRows), _buffers(products.Cols())
+		{}
+
+		DistributedMatrix::LocalRow Columns(BigNumber i) const
+		{
+			Buffers& b = _buffers.Local();
+			_products.Columns(i, b.Cols, b.Work);
+			_sizes[i] = (SparseMatrixIndex)b.Cols.size();
+			return { b.Cols.data(), nullptr, _sizes[i] };
+		}
+
+		DistributedMatrix::LocalRow Row(BigNumber i) const
+		{
+			Buffers& b = _buffers.Local();
+			b.Cols.resize(_sizes[i]);
+			b.Values.resize(_sizes[i]);
+			_products.Compute(i, _sizes[i], b.Cols.data(), b.Values.data(), b.Work);
+			return { b.Cols.data(), b.Values.data(), _sizes[i] };
+		}
+	};
+
+public:
 
 	// A_TT^{-1} b_T (the cells of the process)
 	Vector SolveCells(const Vector& b_T) const

@@ -378,14 +378,6 @@ private:
 		else
 			return SparseMatrixOps::Cast<T>(M);
 	}
-
-	static DistributedMatrixOf<T> InPrecision(DistributedMatrix&& M)
-	{
-		if constexpr (std::is_same_v<T, double>)
-			return std::move(M);
-		else
-			return M.Cast<T>();
-	}
 public:
 	SparseMatrixOf<T> Ac;
 
@@ -589,12 +581,13 @@ public:
 			distributed.NumberCoarseFaces();
 
 			// Local matrices of the operator, if they don't come from the previous coarsening pass: of the cells of the
-			// process, from the rows of its faces (those of the other processes fetched). The operator in double: null on
-			// the h-levels in single precision, whose local matrices are those of the finer level's last pass.
+			// process, from the rows of its faces (read in place in the operator, those of the other processes fetched).
+			// The operator in double: null on the h-levels in single precision, whose local matrices are those of the finer
+			// level's last pass.
 			const DistributedMatrix* A = this->DistributedOperator;
 			if (nCoarsenings == 0 && LocalOp->AssembledDistributed != (A ? (const void*)A : (const void*)this->SingleDistributedOperator))
 			{
-				SparseMatrix S = this->DistributedOperator->RowsWithGhosts(*passFaceMap, *passFaceMap);
+				DistributedMatrix::RowsWithGhostsView S(*this->DistributedOperator, *passFaceMap, *passFaceMap);
 				LocalOp->Current.Decompose(S, pass.CellFaces, pass.FaceCells, fbs, Symmetric);
 			}
 
@@ -607,10 +600,10 @@ public:
 
 			// The coarse faces renumbered as in CoarseFaceMap (owned, then ghosts)
 			const vector<BigNumber>& position = distributed.CoarseFacePosition;
-			BigNumber nCoarseFaces = distributed.CoarseFaceMap->NLocal();
 			auto renumber = [&position](BigNumber cf) { return position[cf]; };
-			passP = DistributedMatrix::RenumberColumns(passP, renumber, nCoarseFaces * fbs, fbs);
-			nextA_T_Fc = DistributedMatrix::RenumberColumns(nextA_T_Fc, renumber, nCoarseFaces * fbs, fbs);
+			assert(passP.cols() == distributed.CoarseFaceMap->NLocal() * fbs && nextA_T_Fc.cols() == passP.cols()); // a permutation
+			DistributedMatrix::PermuteColumns(passP, renumber, fbs);
+			DistributedMatrix::PermuteColumns(nextA_T_Fc, renumber, fbs);
 			for (BigNumber& f : LocalOp->Current.Faces)
 				f = position[f];
 			// The coarse block A_F_T (non-symmetric matrix), as in CoarsenInFlatPasses(): complete on the aggregates of
@@ -650,7 +643,7 @@ public:
 		// The prolongation: the rows of the faces of the process
 		SparseMatrix P = ChainFromCoarseSide(chainedPassP);
 		auto rows = make_shared<const IndexMap>(this->FaceMap->WithoutGhosts());
-		DistributedProlongation() = InPrecision(DistributedMatrix::FromLocalColumns(rows, _coarseFaceMap, SparseMatrix(P.topRows(rows->NOwned * fbs)), fbs, fbs));
+		DistributedProlongation() = DistributedMatrixOf<T>::FromLocalColumns(rows, _coarseFaceMap, P, fbs, fbs);
 	}
 
 	// The coarsening passes of the paper, until the requested coarsening factor is reached

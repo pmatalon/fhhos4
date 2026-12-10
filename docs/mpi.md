@@ -28,8 +28,12 @@ creates its threads at each of MUMPS's small calls, see `PERFORMANCE.md`). Build
 - On one process, nothing distributed is built: the sequential code runs (same results). On several:
   `Utils/IndexMap.h` (contiguous ownership in rank order, ghosts in any order, halo: `UpdateGhosts`,
   `AddGhostsToOwners`, `Forward/ReverseExchange`), `Utils/DistributedMatrix.h` (rows owned, `Diag` + `Offd` (ghost
-  columns): the smoothers work on `Diag`; `MultiplyTransposed` for the restriction; `FetchGhostRows`, `RowsWithGhosts` (the rows of the ghosts fetched, the columns of another map),
-  `AssembleFromLocalRows`: the rows of the ghosts added to their owners').
+  columns): the smoothers work on `Diag`; `MultiplyTransposed` for the restriction; `FetchGhostRows`, `RowsWithGhosts` (the rows of the ghosts fetched, the columns of another map;
+  `RowsWithGhostsView` reads them in place, the owned rows in `Diag` and `Offd`: `LocalMatrices::Decompose()`),
+  `AssembleFromLocalRows` (the rows of the ghosts added to their owners'; from a local matrix, or from rows given one
+  at a time, computed by the fill: the condensed matrix's owned rows, `DistributedStaticCondensation`),
+  `FromLocalColumns` (one pass, in the precision of the matrix), `PermuteColumns` (in place: the renumbering of the
+  passes).
 - Global numbers: `GlobalNumber` (`int64_t` whatever the index type, ADR-0022), local ones `BigNumber`. The rows with
   global columns are `GlobalColumnsMatrix` (`FromGlobalColumns()`, `GlobalColumns()`, `FetchGhostRows()`, MUMPS's
   input, the program's `DistributedHybridSystem::GlobalRows()`), built by `SparseMatrixOps::BuildByRows<T, Index>()`.

@@ -2027,6 +2027,72 @@ faster):
     rewrite above removed the large case, and the laptop's 8 cores share one L3 (a line moves between them cheaply).
     On the cluster, 16-32 threads over CCDs and NUMA nodes: not measured.
 
+2026-12-10, the setup on several processes, continued ("Next ideas" 4 below): broken down on 4 x 2 against 2 x 4 and
+1 x 8, four exact changes, and why the distributed condensation doesn't scale with the threads. Plugged in; Code_Aster's
+beam refined twice (321k DoFs, `~/code/fhhos4-aster/bench/run.sh beam 2`, OpenMPI, `--bind-to none`) and the program's
+Cube-tet k=2 n=12 `-s fcglibuamg` (`build-mpi`, MPICH, `-bind-to core:T`, `BLIS_NUM_THREADS=1`), each library variant
+preloaded alike (`LD_PRELOAD`), interleaved, 3 rounds. Timers: `build/prof_mp/` (`mkcopy.sh`, `instrument_mp*.py`,
+`beam.sh`, `prog.sh`, `table.py`, `runs/`). Library setup of rank 0 (s); ratios: time after / before (x0.75 = faster):
+- Where the time goes, the beam (`runs/beamA*`, the code of `f337d4ad`): setup 1 x 8 0.68-0.69, 2 x 4 0.75-0.82, 4 x 2
+  0.65-0.72 (the x1.2-1.4 of 4 x 2 above not reproduced that morning; 0.73-0.88 against 1 x 8's 0.73-0.75 in the
+  afternoon). The ranks balanced. The steps one process doesn't have, 2 x 4 / 4 x 2: in the condensed matrix (0.17-0.19
+  / 0.12-0.13 against 0.15 on 1 x 8) `AssembleFromLocalRows()` 0.09 / 0.05, mostly its fill (0.060 / 0.039: `Diag` and
+  `Offd`, fresh memory, 31.7k / 15.4k pages); `RowsWithGhosts()` 0.030 / 0.032 (its fill 0.015 / 0.016, 13.4k / 6.5k
+  pages; `FetchGhostRows()` 0.013 / 0.015); the distributed prolongation 0.04 / 0.03-0.04 (the chain 0.016 / 0.015, the
+  copy of its top rows, the split and the cast the rest); the renumbering of the passes 0.017-0.019 / 0.015-0.016 (`P`
+  0.012 / 0.011, `A_T_Fc` 0.006 / 0.005); `FindRemoteCells()` 0.013-0.027 (waits). `CoarsenMesh` 0.21-0.24 / 0.19-0.20
+  against 0.12. Cheaper than on one process: `OnStartSetup` 0.064-0.076 / 0.046 against 0.095.
+- The changes (the solutions bit-identical, below): `Decompose()` reads the rows of the operator in place
+  (`RowsWithGhostsView`: `Diag` and `Offd`, the rows of the ghosts fetched), not copied; `FromLocalColumns()` in one
+  pass, in the precision of the level (no copy of the top rows, no split, no cast); the renumbering of the passes in
+  place (`PermuteColumns()`: a permutation of the columns, each row sorted only if it isn't); the distributed condensed
+  matrix computed in its blocks (`StaticCondensation::ProductRows`: the rows of the ghosts computed and sent first, the
+  owned ones computed by the fill of `AssembleFromLocalRows()`, never stored apart).
+- The beam, before (`f337d4ad` instrumented) against after, three batches of 3 rounds (`runs/fixA`, `runs/fixA2`; the
+  reproducible mode `-pc_fhhos4_reproducibility on-fixed-nthreads`, `runs/repro*`):
+
+  | Beam, 321k DoFs | Before | After | Ratio |
+  |---|---|---|---|
+  | 1 x 8 (fixA) | 0.74, 0.73, 0.75 | 0.85, 0.68, 0.71 | noise (the same code on one process) |
+  | 2 x 4 (fixA) | 0.98, 0.86, 0.78 | 0.96, 0.83, 0.76 | x0.96-0.98 |
+  | 4 x 2 (fixA) | 0.73, 0.81, 0.88 | 0.78, 0.92, 0.77 | within the noise |
+  | 2 x 4 (fixA2) | 0.83, 0.76, 0.70 | 0.69, 0.64, 0.61 | x0.83-0.87 |
+  | 4 x 2 (fixA2) | 0.67, 0.75, 0.65 | 0.63, 0.66, 0.57 | x0.88-0.94 |
+  | 2 x 4, reproducible | 0.83, 0.80, 0.78 | 0.65, 0.73, 0.70 | x0.78-0.91 |
+  | 4 x 2, reproducible | 0.72, 0.71, 0.76 | 0.59, 0.65, 0.58 | x0.82-0.92 |
+
+  After below before in each round but fixA's 4 x 2; fixA, the noisiest (its before 0.78-0.98 on 2 x 4), half of it.
+  The steps, fixA, 2 x 4 / 4 x 2: the condensed matrix 0.17-0.18 -> 0.11-0.13 / 0.16 -> 0.11-0.13 (62k -> 32k pages / 30k ->
+  16k); `RowsWithGhosts()` (the view: the fetch and its table) 0.027-0.035 -> 0.012-0.016 / 0.028 -> 0.018-0.020, then
+  `Decompose()` 0.022-0.025 -> 0.028-0.029 / 0.012 -> 0.015-0.028; the renumbering 0.020-0.022 -> 0.001-0.002 / 0.014 ->
+  0.002; the distributed prolongation 0.039-0.047 -> 0.022-0.025 / 0.030 -> 0.021-0.022; `CoarsenMesh` 0.22-0.25 ->
+  0.19 / 0.20 -> 0.19-0.20. The page faults of the setup x0.72-0.74 (205k -> 148k per rank / 99k -> 73k). But the time
+  moves to the steps after, which now fault the pages these left free: the block extraction 0.15-0.18 -> 0.19-0.20 /
+  0.14 -> 0.17-0.19, `OnStartSetup` 0.066-0.069 -> 0.089-0.097 / 0.053 -> 0.064-0.071, the distributed condensation
+  0.030-0.039 -> 0.039-0.052 (in the reproducible batch, much less: the block extraction 0.135-0.155 -> 0.120-0.140).
+  Iterations unchanged (37 on one process, 38 on several; one run of 36 before, MUMPS's variance); in the reproducible
+  mode 36 iterations and |u| identical to its 11 printed digits on 2 x 4 and 4 x 2, and the cube's solutions (2 x 4,
+  each rank's `x`, `build/prof_aster/run.sh` with `SAVE`) bit-identical. `solutions.sh` (one process): 78 runs `OK`.
+- The cube in the program (`runs/fixB`), before -> after: 2 x 1 0.19-0.22 -> 0.174-0.176 (x0.8-0.9); 2 x 4 0.122-0.137
+  -> 0.126-0.135, 1 x 8 0.102-0.126 -> 0.095-0.108, 4 x 2 0.120-0.126 -> 0.125-0.135, 8 x 1 0.131-0.161 -> 0.120-0.131:
+  the noise. The condensed matrix x0.6-0.75 (2 x 4 0.042-0.050 -> 0.028-0.037, 2 x 1 0.099-0.106 -> 0.063-0.065, 8 x 1
+  0.055-0.060 -> 0.029-0.041), its pages halved; the time moves likewise (MUMPS's setup 0.007 -> 0.012-0.016, its pages
+  180 -> 800; the first `Decompose()` +3 ms, 1 -> 5-18 huge pages of the local matrices). 31 iterations, 32 on 4 x 2.
+- Why the distributed condensation doesn't scale with the threads (the cube, the code of `f337d4ad`; `runs/condB`,
+  `busyB`, `mallocB`, `thpB`, `envB`): 2 x 1 0.026-0.028, 2 x 4 0.022-0.026, 8 x 1 0.010, 1 x 8 0.019-0.021 for twice the
+  rows; its loop over the cells (the factorizations and `W`) 0.019-0.021 on 2 x 1, 0.015-0.019 on 2 x 4. No sequential
+  part (the busy time of each thread in the loop: mean ~ max), no communication. Fresh memory: on 2 x 1 `W` and the
+  factors reuse the heap (216 pages faulted), on 2 x 4 they are fresh (3-4k pages, ~15 MB per process), faulted by 4
+  threads beside the other process's 4: 10 us per cell and thread against 3.8 on 2 x 1. glibc keeping the freed memory
+  (`MALLOC_MMAP_THRESHOLD_=1073741824 MALLOC_TRIM_THRESHOLD_=4294967296`): 2 x 4 the condensation 0.026-0.028 ->
+  0.015-0.016, its loop 0.017-0.019 -> 0.010-0.011, the setup 0.124-0.133 -> 0.103-0.104; 1 x 8 the setup 0.097 ->
+  0.085-0.088. Then still 6 us per cell on 2 x 4 against 3.8: the clock of 8 busy cores (1 x 8: 7.7). Not for a library
+  to set (process-wide). Huge pages: glibc's `GLIBC_TUNABLES=glibc.malloc.hugetlb=1` the loop 0.015-0.017 ->
+  0.008-0.013 but the setup 0.119-0.122 -> 0.114-0.121 on 2 x 4 and 0.093-0.097 -> 0.098-0.104 on 1 x 8;
+  `madvise(MADV_HUGEPAGE)` on `W` and the factors only (`runs/fixB`, AB): their pages 3.1k -> 1.1k on 2 x 4, 8.4k ->
+  1.8k on 1 x 8, the time unchanged: not kept. OpenMP's wait policy and places: `OMP_WAIT_POLICY=active` 0.114-0.119,
+  `passive` 0.16-0.18, `OMP_PLACES=cores` 0.119-0.127, unset 0.105-0.116: nothing.
+
 Next ideas:
 1. **The memory per process** (2026-10-28 above), by expected gain:
    - `A`, `Acons` and `Astab` of the cells: done (2026-10-29 above). What stays of the local matrices: `P` (1.25 KB per
@@ -2045,11 +2111,11 @@ Next ideas:
    coarsest level (MUMPS on all the processes), cost latency; agglomerate the levels with few rows per process (as
    hypre, AGMG), and factorize the coarsest level on a subset of the processes. On 4 processes, the coarse matrix
    gathered on one (the reproducible modes) made the solve x0.33-0.64 (2026-11-26 above).
-4. The setup on 4 processes, still x1.2-1.4 of one process's on Code_Aster's beam (2026-12-09 above: done for
-   `AssembleFromLocalRows()` and `RowsWithGhosts()`): not broken down on 4 processes. The steps one process doesn't
-   have (the distributed prolongation, the renumbering of the passes), and the fresh memory of the setup (~75-85k pages
-   per rank on the cube on 2 processes): the gains of a step that allocates less partly move to the next ones.
-   `ThreadLocal`'s values and `BuildByRows()`'s chunks padded since (2026-12-09 above): 4-8% here at most.
+4. The fresh memory of the setup on several processes (2026-12-10 above): the steps only it has are now x0.1-0.7 of
+   theirs, the beam's setup x0.83-0.94 (x0.96-0.98 in a noisier batch); part of the time saved moved to the steps
+   after, which fault the pages these left free (148k per rank on the beam on 2 x 4). Fewer fresh bytes in total: the
+   buffers of the levels reused, the column indices of `W` once per cell instead of per row (a third of its bytes), the
+   transpose of `A_TF`. The distributed block extraction, 0.15-0.20 s per rank on the beam.
 
 ## Current profile (U-AMG; parallel: 16 threads, the default before 2026-10-08)
 
@@ -3210,7 +3276,8 @@ on several processes too: the accuracy of a condition number of 3.5e9).
   processes should pay, sizes beyond one process's memory, is beyond this machine's 13 GB.
 - The library's setup is slower on 2 and 4 processes than on one (plate 0.78 -> 1.16-1.29 s, cube 0.47 -> 0.73-0.75 s).
   Broken down and reduced on 2026-12-09 ("Distributed memory (MPI)"): the plate on 2 processes now at one process's
-  setup (0.75 s), on 4 at x1.2-1.4 of it. fhhos4's factorization time (Code_Aster's conversion, the adapter per matrix, the extraction of the
+  setup (0.75 s), on 4 at x1.2-1.4 of it; on 2026-12-10 its distributed steps reduced, the setup on 2 and 4 processes
+  x0.83-0.94 (0.57-0.69 s in one batch). fhhos4's factorization time (Code_Aster's conversion, the adapter per matrix, the extraction of the
   blocks, the setup): 3.2 s on one process, 3.4-3.6 s on several, on the plate.
 - The adapter's one-time setup divides with the processes (`projectOnHHOSpace()` on each process's DoFs): plate 11.0 ->
   4.1 s on 4 processes.
