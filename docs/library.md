@@ -98,7 +98,7 @@ so that they take the same path):
   to the multigrid (`UncondensedAMG::CellNearNullSpace`, `FaceNearNullSpace`, `docs/uamg.md`) with ones as
   interpolations of 1. The blocks are read in place as in the other setups, and the whole solver works on the system
   as given: no change of basis outside the last p-level. `MixedPrecision` applies to the levels of degree >= 1 only
-  (`docs/uamg.md`; `Verbosity` 2 prints it).
+  (`docs/uamg.md`; `Verbosity` 3 prints it).
 - `SingularMatrix`: the kernel is the functions given, those of the multigrid (`UncondensedAMG::Kernel()`, computed
   by its setup), which `Impl::CheckKernel()` checks after the setup of the multigrid and `SolveCondensed()` projects
   the right-hand side on.

@@ -1,6 +1,7 @@
 #pragma once
 #include "../IterativeSolver.h"
 #include "../../Utils/SparseMatrixOps.h"
+#include "../../Utils/PhaseTimes.h"
 #include "SmootherFactory.h"
 #include "Level.h"
 using namespace std;
@@ -412,6 +413,7 @@ protected:
 		Level* level = this->_fineLevel;
 		while (level->CoarserLevel != nullptr)
 			level = level->CoarserLevel;
+		SetupTimes::Scope phase(SetupTimes::CoarseSolver, level->Number);
 
 		if (level->IsDistributed())
 		{
@@ -556,11 +558,14 @@ private:
 	void MixedPrecisionCycle(const Vector& b, Vector& x, bool& xEquals0, Vector* residual, Vector* Ax, IterationResult& result)
 	{
 		Level& fine = *this->_fineLevel;
+		SolveTimes::Scope phase(SolveTimes::RestOfCycles, fine.Number);
 		BigNumber n = b.rows();
 		Vector& r = _mixedPrecisionResidual;
 		if (!xEquals0)
 		{
+			phase.Switch(SolveTimes::Residuals);
 			fine.ResidualInto(b, x, r);                                            result.AddWorkInFlops(Cost::DAXPY(fine.LocalOperatorNonZeros<double>()));
+			phase.Switch(SolveTimes::RestOfCycles);
 		}
 		const Vector& rhs = xEquals0 ? b : r;
 		FloatVector& rSingle = _singleResidual;
@@ -584,6 +589,7 @@ private:
 		xEquals0 = false;
 		if (Ax || residual)
 		{
+			phase.Switch(SolveTimes::Residuals);
 			Vector& ax = Ax ? *Ax : r; // A x alone (r is no longer used)
 			fine.ApplyInto(x, ax);                                                 result.AddWorkInFlops(Cost::SpMatVec(fine.LocalOperatorNonZeros<double>()));
 			if (residual)
@@ -599,6 +605,7 @@ private:
 	void CycleIn(Level* level, const VectorOf<T>& b, VectorOf<T>& x, bool& xEquals0, VectorOf<T>* residual, VectorOf<T>* Ax, IterationResult& result)
 	{
 		constexpr bool single = std::is_same_v<T, float>;
+		SolveTimes::Scope phase(SolveTimes::RestOfCycles, level->Number);
 
 		if constexpr (!single)
 		{
@@ -608,6 +615,7 @@ private:
 
 		if (level->IsCoarsestLevel())
 		{
+			phase.Switch(SolveTimes::CoarseSolve);
 			                                                                         CoarseSolverTimer.Start();
 			if constexpr (single)
 				x = CoarseSolver->Solve(Vector(b.template cast<double>())).template cast<float>();
@@ -634,6 +642,7 @@ private:
 
 			Level::CycleVectors<T>& vectors = level->template CycleVectorsOf<T>();
 			VectorOf<T>& r = vectors.Residual;
+			phase.Switch(SolveTimes::Smoothing);
 			if (level->PreSmoother->CanOptimizeResidualComputation())
 			{
 				// Smooth and compute residual
@@ -644,6 +653,7 @@ private:
 				// Smooth
 				level->PreSmoother->Smooth(x, b, xEquals0);                               result.AddWorkInMFlops(level->PreSmoother->SolvingComputationalWork());
 				// Residual computation
+				phase.Switch(SolveTimes::Residuals);
 				level->ResidualInto(b, x, r);                                             result.AddWorkInFlops(Cost::DAXPY(level->template LocalOperatorNonZeros<T>()));
 			}
 			
@@ -661,12 +671,14 @@ private:
 			//------------------------------------------------//
 
 			auto flopBeforeRestrict = result.IterationComputationalWork();
+			phase.Switch(SolveTimes::Restrictions);
 			IntergridTransferTimer.Start();
 
 			VectorOf<T>& rc = vectors.CoarseResidual;
 			level->RestrictInto(r, rc);                                                   result.AddWorkInFlops(level->RestrictCost());
 			                                                                              this->IntergridTransferCost += level->RestrictCost()*1e-6;
 			IntergridTransferTimer.Pause();
+			phase.Switch(SolveTimes::RestOfCycles);
 			auto flopRestrict = result.IterationComputationalWork() - flopBeforeRestrict;
 			assert(abs(round(flopRestrict*1e6 - level->RestrictCost())) == 0);
 			//cout << "- flopRestrict = " << flopRestrict << endl;
@@ -718,6 +730,7 @@ private:
 			}
 
 			// Prolongation
+			phase.Switch(SolveTimes::Prolongations);
 			IntergridTransferTimer.Start();
 
 			level->ProlongAndAdd(ec, x);                                              result.AddWorkInFlops(level->ProlongCost() + Cost::AddVec(x));
@@ -735,6 +748,7 @@ private:
 			//----------------//
 
 			assert(!xEquals0);
+			phase.Switch(SolveTimes::Smoothing);
 
 			//auto flopBeforePostSmooth = result.IterationComputationalWork();
 
@@ -747,6 +761,7 @@ private:
 			{
 				// Smooth
 				level->PostSmoother->Smooth(x, b, xEquals0);                          result.AddWorkInMFlops(level->PostSmoother->SolvingComputationalWork());
+				phase.Switch(SolveTimes::Residuals);
 				if (Ax)
 				{
 					// Residual computation
@@ -770,6 +785,7 @@ private:
 
 			//auto flopPostSmooth = result.IterationComputationalWork() - flopBeforePostSmooth;
 			//cout << "- flopPostSmooth = " << flopPostSmooth << endl;
+			phase.Switch(SolveTimes::RestOfCycles);
 
 			if constexpr (!single)
 			{
@@ -825,6 +841,7 @@ private:
 	void KrylovForKCycle(Level* level, VectorOf<T>& r, VectorOf<T>& x, IterationResult& result)
 	{
 		//const SparseMatrix& A = *level->OperatorMatrix;
+		SolveTimes::Scope phase(SolveTimes::KCycleKrylov, level->Number); // without its cycles
 		double t = 0.25;
 		bool gcr = this->KCycleKrylov == KrylovMethod::GCR;
 		Level::CycleVectors<T>& vectors = level->template CycleVectorsOf<T>();

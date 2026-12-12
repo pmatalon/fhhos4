@@ -58,6 +58,11 @@ copy of the old binary, e.g. `cp bin/fhhos4 /tmp/fhhos4_before`, to compare with
     `-hp-cs h`: the h-coarsening of the k=2 blocks, the default until 2026-10-05, on which the k=2 measurements of
     this file were made. The default is now p_h (see Done).
   - The variants of Fig. 4.5 / Table 4.4: `-coarsening-prolong 6` (P_F, default), `4` (Q_F^smooth), `5` (P_F^(0)), `3` (Q_F).
+- **Times by phase and level (library)**: `Verbosity = 3` (the program's `-s fcglibuamg`) prints the wall time of each
+  phase of the setup (condensation, aggregation, prolongations, coarse operators, smoothers, factorization of the
+  coarsest level...) and of the solve (smoothing, residuals, restrictions, prolongations, Krylov iterations of the
+  K-cycle, coarse solve, Krylov method), then the share of each level (`src/Utils/PhaseTimes.h`: a phase's time
+  excludes the coarser levels, so a slow coarse solve shows on the coarsest level): the first look before `Prof.h`.
 - **Profiling**: no sampling profiler, so temporary wall-clock timers around the steps, per multigrid level:
   `scripts/perf/Prof.h` (`PROF_START`/`PROF_STOP`, printed at exit). Include it in the files to instrument, never
   commit the instrumentation. It also counts each region's page faults, the process's and the calling thread's: a

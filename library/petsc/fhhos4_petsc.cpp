@@ -542,7 +542,7 @@ namespace
 		PetscCall(PetscOptionsEList("-pc_fhhos4_reproducibility", "The same solution from run to run: none (the fastest), on-fixed-nthreads (on the same number of threads per process), on-any-nthreads", "PCFHHOS4", Reproducibilities, 3, Reproducibilities[(int)s.Reproducibility], &value, &set));
 		if (set)
 			s.Reproducibility = (fhhos4::ReproducibilityMode)value;
-		PetscCall(PetscOptionsInt("-pc_fhhos4_verbosity", "fhhos4's printouts: 0, 1 (one line per setup and solve), 2", "PCFHHOS4", s.Verbosity, &value, &set));
+		PetscCall(PetscOptionsInt("-pc_fhhos4_verbosity", "fhhos4's printouts: 0, 1 (one line per setup and solve), 2 (and the iterations), 3 (all)", "PCFHHOS4", s.Verbosity, &value, &set));
 		if (set)
 			s.Verbosity = (int)value;
 		PetscOptionsHeadEnd();

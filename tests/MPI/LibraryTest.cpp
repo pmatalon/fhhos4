@@ -116,7 +116,7 @@ TwoParts Split(const fhhos4::SparseMatrix& rows, int64_t begin, int64_t end)
 // process in two parts (Split(), as PETSc stores them), merged by MergeOffDiag() (the ghosts
 // by increasing global number), checked against the test's. shape: the partition. inferred: the distributed solver with
 // only VectorComponents set (the discretization inferred from the blocks of the processes), checked after the setup.
-// Returns the iterations on the processes; setupLog: the printouts of their setup (Verbosity 2, on the root process)
+// Returns the iterations on the processes; setupLog: the printouts of their setup (Verbosity 3, on the root process)
 // if not null.
 int ExpectSolvesTheUncondensedSystem(fhhos4::Prolongation prolongation, double asymmetry = 0, bool singular = false, int components = 1, bool mixedPrecision = true, string* setupLog = nullptr, bool blockCSR = false, bool mergeOffDiag = false, PartitionShape shape = PartitionShape::Blocks, bool inferred = false)
 {
@@ -193,7 +193,7 @@ int ExpectSolvesTheUncondensedSystem(fhhos4::Prolongation prolongation, double a
 	Eigen::MatrixXd cellOnes = Constants(cells.NOwned, c), faceOnes = Constants(faces.NOwned, c);
 	if (setupLog)
 	{
-		solver.Verbosity = 2;
+		solver.Verbosity = 3;
 		testing::internal::CaptureStdout();
 	}
 	if (inferred)

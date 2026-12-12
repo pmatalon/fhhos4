@@ -2,8 +2,11 @@
 // that discretize the problem themselves (include/fhhos4.h). Compiled with fhhos4's flags and -fvisibility=hidden: only
 // the classes of the public header are exported. The multigrid is built as in the program (SolverFactory,
 // ApplyProgramArgumentDefaults), from the same code (AlgebraicSolverFactory, ApplyUncondensedAMGDefaults).
+#include <array>
 #include <chrono>
+#include <iomanip>
 #include <limits>
+#include <sstream>
 #include <tuple>
 #include <type_traits>
 #include "fhhos4.h"
@@ -14,6 +17,7 @@
 #include "Solver/DistributedStaticCondensation.h"
 #include "Solver/StaticCondensation.h"
 #include "Utils/BorrowedSparseMatrix.h"
+#include "Utils/PhaseTimes.h"
 #include "Utils/SparseMatrixOps.h"
 
 namespace fhhos4
@@ -33,8 +37,8 @@ namespace fhhos4
 			return stream;
 		}
 
-		// During a call of the library: fhhos4's messages (Utils::Log()) according to the verbosity (on several processes,
-		// those of the process of rank 0), the number of threads (Solver::Threads and Verbosity; the helpers: 0 and 0), and
+		// During a call of the library: fhhos4's messages (Utils::Log()) from the verbosity messagesFrom (on several
+		// processes, those of the process of rank 0), the number of threads (Solver::Threads and Verbosity; the helpers: 0 and 0), and
 		// the processes of the solver (Communicator::Current(): one by default). Restores them at the end, with the format
 		// of cout, which printing the iterations changes.
 		class CallScope
@@ -48,15 +52,15 @@ namespace fhhos4
 		public:
 			// sharingProcesses: the processes of comm that run on the same CPUs as this one (Parallelism::SharingProcesses()),
 			// among which the automatic number of threads divides the cores
-			CallScope(const Solver& solver, const Communicator& comm, int sharingProcesses)
-				: CallScope(solver.Threads, solver.Verbosity, comm, sharingProcesses)
+			CallScope(const Solver& solver, const Communicator& comm, int sharingProcesses, int messagesFrom = 3)
+				: CallScope(solver.Threads, solver.Verbosity, comm, sharingProcesses, messagesFrom)
 			{}
 
-			CallScope(int threads, int verbosity, const Communicator& comm = Communicator(), int sharingProcesses = 1)
+			CallScope(int threads, int verbosity, const Communicator& comm = Communicator(), int sharingProcesses = 1, int messagesFrom = 3)
 				: _comm(comm)
 			{
 				_savedLog = Utils::LogStream;
-				Utils::LogStream = verbosity >= 2 && comm.IsRoot() ? &cout : &NullStream();
+				Utils::LogStream = verbosity >= messagesFrom && comm.IsRoot() ? &cout : &NullStream();
 				_savedCoutFlags = cout.flags();
 				_savedCoutPrecision = cout.precision();
 #ifdef _OPENMP
@@ -85,6 +89,50 @@ namespace fhhos4
 		double Seconds(chrono::steady_clock::time_point start)
 		{
 			return chrono::duration<double>(chrono::steady_clock::now() - start).count();
+		}
+
+		// Verbosity 3: the time of each phase (seconds[level][phase], summed over the levels) and its share of total, those under
+		// 2% in "Others" with the time outside the phases; then the share of each level. The columns as wide as their
+		// largest value (a setup of minutes).
+		template <size_t NPhases>
+		void PrintTimes(const vector<string>& names, const vector<array<double, NPhases>>& seconds, double total, int levels, bool distributed)
+		{
+			array<double, NPhases> phaseSeconds{};
+			vector<double> levelSeconds(max(levels, (int)seconds.size()));
+			for (size_t l = 0; l < seconds.size(); l++)
+			{
+				for (size_t phase = 0; phase < NPhases; phase++)
+				{
+					phaseSeconds[phase] += seconds[l][phase];
+					levelSeconds[l] += seconds[l][phase];
+				}
+			}
+			vector<pair<string, double>> rows;
+			double others = total;
+			for (size_t phase = 0; phase < NPhases; phase++)
+			{
+				if (phaseSeconds[phase] >= 0.02 * total)
+				{
+					rows.emplace_back(names[phase], phaseSeconds[phase]);
+					others -= phaseSeconds[phase];
+				}
+			}
+			rows.emplace_back("Others", others);
+
+			auto inSeconds = [](double t) { ostringstream os; os << fixed << setprecision(3) << t; return os.str(); };
+			string byLevel = "By level";
+			size_t nameWidth = byLevel.size();
+			for (const auto& [name, t] : rows)
+				nameWidth = max(nameWidth, name.size());
+			size_t secondsWidth = inSeconds(total).size();
+			if (distributed)
+				cout << "\tTimes of the process of rank 0:" << endl;
+			for (const auto& [name, t] : rows)
+				cout << "\t" << left << setw(nameWidth) << name << right << "  " << setw(secondsWidth) << inSeconds(t) << " s  " << fixed << setprecision(1) << setw(5) << 100 * t / total << " %" << endl;
+			cout << endl << "\t" << left << setw(nameWidth) << byLevel << right;
+			for (size_t l = 0; l < levelSeconds.size(); l++)
+				cout << (l == 0 ? "  " : "   ") << l << ": " << fixed << setprecision(1) << 100 * levelSeconds[l] / total << " %";
+			cout << endl;
 		}
 
 		// The CSR format of a view: RowPointers[0] = 0 and non-decreasing, the columns in [0, Cols) and strictly increasing
@@ -595,8 +643,10 @@ namespace fhhos4
 			ProgramArguments args = Arguments(s);
 			CreateSolvers(args, s, std::move(cellFunctions), std::move(faceFunctions));
 
+			SetupTimes::Scope condensation(SetupTimes::Condensation, 0);
 			Condensation = make_unique<StaticCondensation>(A_TT, A_TF, GivenA_FT.get(), CellBlockSize);
 			A = Condensation->CondensedMatrix(A_FF, Symmetric);
+			condensation.Stop();
 
 			// The blocks are only read during the setup (UncondensedAMG::Setup())
 			SparseMatrix symmetric; // empty A_FT: symmetric matrix
@@ -605,8 +655,9 @@ namespace fhhos4
 				CheckKernel(s);
 			IsSetUp = true;
 			PrintLevelsPrecision(s);
+			PrintSetupTimes(s);
 
-			if (s.Verbosity == 1)
+			if (s.Verbosity == 1 || s.Verbosity == 2)
 				cout << "fhhos4: setup of " << Multigrid->NumberOfLevels() << " levels in " << Seconds(start) << " s" << endl;
 		}
 
@@ -626,23 +677,26 @@ namespace fhhos4
 			ProgramArguments args = Arguments(s);
 			CreateSolvers(args, s, std::move(cellFunctions), std::move(faceFunctions));
 
+			SetupTimes::Scope condensation(SetupTimes::Condensation, 0);
 			DistributedCondensation = make_unique<DistributedStaticCondensation>(A_TT, A_TF, std::move(A_FT), faces, CellBlockSize, FaceBlockSize);
 			DistributedA = DistributedCondensation->CondensedMatrix(A_FF);
+			condensation.Stop();
 			ActiveSolver()->Setup(DistributedA, A_TT, A_TF, DistributedCondensation->A_FT(), faces, cellInterpOfOne, faceInterpOfOne);
 			if (s.SingularMatrix)
 				CheckKernel(s);
 			IsSetUp = true;
 			PrintLevelsPrecision(s);
+			PrintSetupTimes(s);
 
-			if (s.Verbosity == 1 && Comm.IsRoot())
+			if ((s.Verbosity == 1 || s.Verbosity == 2) && Comm.IsRoot())
 				cout << "fhhos4: setup of " << Multigrid->NumberOfLevels() << " levels on " << Comm.Size() << " processes in " << Seconds(start) << " s" << endl;
 		}
 
-		// Verbosity >= 2, after the setup of the multigrid: the precision of its levels, and why if it is not the one
+		// Verbosity >= 3, after the setup of the multigrid: the precision of its levels, and why if it is not the one
 		// asked for (Solver::MixedPrecision)
 		void PrintLevelsPrecision(const Solver& s) const
 		{
-			if (s.Verbosity < 2 || !Comm.IsRoot())
+			if (s.Verbosity < 3 || !Comm.IsRoot())
 				return;
 			if (Multigrid->LevelsInSinglePrecision() && NearNullSpaceFunctions > 0)
 				cout << "fhhos4: levels of degree >= 1 in single precision (MixedPrecision), the coarser ones in double precision (more near null space functions than the constants of the components)" << endl;
@@ -652,6 +706,17 @@ namespace fhhos4
 				cout << "fhhos4: levels in double precision (MixedPrecision is false)" << endl;
 			else
 				cout << "fhhos4: levels in double precision (MixedPrecision does not apply to these parameters: see the setup above)" << endl;
+		}
+
+		// Verbosity >= 3, at the end of the setup: the time of its phases since Solver::Setup() (SetupTimes), and the share of
+		// each level
+		void PrintSetupTimes(const Solver& s) const
+		{
+			if (s.Verbosity < 3 || !Comm.IsRoot())
+				return;
+			double total = SetupTimes::Current.SecondsSinceStart();
+			cout << "fhhos4: setup of " << Multigrid->NumberOfLevels() << " levels" << (IsDistributed() ? " on " + to_string(Comm.Size()) + " processes" : "") << " in " << fixed << setprecision(3) << total << " s" << endl;
+			PrintTimes(vector<string>(begin(SetupTimes::Names), end(SetupTimes::Names)), SetupTimes::Current.Seconds, total, Multigrid->NumberOfLevels(), IsDistributed());
 		}
 
 		// Solver::SingularMatrix, after the setup of the multigrid: the kernel of A, the multigrid's (the interpolation of 1
@@ -763,6 +828,7 @@ namespace fhhos4
 	{
 		_impl->SetCommunicator(*this);
 		CallScope scope(*this, _impl->Comm, _impl->SharingProcesses);
+		SetupTimes::Current.Reset();
 		if (_impl->IsDistributed())
 		{
 			SetupDistributed(symmetric, A_TT, A_TF, A_FT, A_FF, cellNearNullSpace, faceNearNullSpace, faceGhostGlobalNumbers, cellGhostGlobalNumbers);
@@ -771,6 +837,7 @@ namespace fhhos4
 		if (faceGhostGlobalNumbers.Count != 0 || cellGhostGlobalNumbers.Count != 0)
 			Utils::FatalError("fhhos4::Solver: faceGhostGlobalNumbers or cellGhostGlobalNumbers on one process (Comm): the ghosts are the faces and cells of other processes." + ForgottenComm(*this));
 		// The inputs, read in place, checked before the previous setup is replaced
+		SetupTimes::Scope checks(SetupTimes::InputChecks, 0);
 		unique_ptr<BorrowedSparseMatrix> a_TT = Borrow(A_TT, "A_TT"), a_TF = Borrow(A_TF, "A_TF");
 		unique_ptr<BorrowedSparseMatrix> a_FT = A_FT ? Borrow(*A_FT, "A_FT") : nullptr;
 		unique_ptr<BorrowedSparseMatrix> a_FF = Borrow(A_FF, "A_FF");
@@ -785,10 +852,14 @@ namespace fhhos4
 		if (_impl->ReduceNearNullSpace(*this, cells, faces, a_TF->rows(), a_TF->cols(), cellOne, faceOne))
 		{
 			auto [cellFunctions, faceFunctions] = _impl->NearNullSpaceBeyondConstants(*this, cells, faces);
+			checks.Stop();
 			_impl->Setup(*this, *a_TT, *a_TF, nullptr, *a_FF, Vector::Ones(a_TF->rows() / _impl->CellBlockSize), Vector::Ones(a_TF->cols() / _impl->FaceBlockSize), std::move(cellFunctions), std::move(faceFunctions));
 		}
 		else
+		{
+			checks.Stop();
 			_impl->Setup(*this, *a_TT, *a_TF, std::move(a_FT), *a_FF, cellOne, faceOne);
+		}
 	}
 
 	// On several processes, the parameters are those of the process of rank 0 (the same on all of them)
@@ -797,6 +868,7 @@ namespace fhhos4
 	                              const GhostGlobalNumbers& cellGhostGlobalNumbers)
 	{
 		const Communicator& comm = _impl->Comm;
+		SetupTimes::Scope checks(SetupTimes::InputChecks, 0);
 		unique_ptr<BorrowedSparseMatrix> a_TT, a_TF, a_FT, a_FF;
 		shared_ptr<const IndexMap> faces;
 		CollectiveCheck(comm, [&]()
@@ -838,6 +910,7 @@ namespace fhhos4
 			cellOne = Vector::Ones(a_TF->rows() / cbs);
 			faceOne = Vector::Ones(a_FF->rows() / fbs);
 		}
+		checks.Stop();
 		// The faces of the process and its ghosts (collective, checks the ghosts on all the processes)
 		IndexMap owners(comm, a_FF->rows() / fbs);
 		faces = make_shared<const IndexMap>(IndexMap::InOrder(owners, vector<GlobalNumber>(faceGhostGlobalNumbers.Numbers, faceGhostGlobalNumbers.Numbers + faceGhostGlobalNumbers.Count)));
@@ -857,13 +930,14 @@ namespace fhhos4
 	Result Solver::SolveCondensed(detail::ConstVectorView b, detail::VectorView x)
 	{
 		_impl->CheckSetUp("Solve");
-		CallScope scope(*this, _impl->Comm, _impl->SharingProcesses);
+		CallScope scope(*this, _impl->Comm, _impl->SharingProcesses, 2); // the iterations from Verbosity 2
 		CollectiveCheck(_impl->Comm, [&]()
 		{
 			_impl->CheckVectorSize(b.Size, "b");
 			_impl->CheckVectorSize(x.Size, "x");
 		});
 		auto start = chrono::steady_clock::now();
+		SolveTimes::Current.Reset();
 
 		Result result;
 		Vector rhs = Eigen::Map<const Vector>(b.Data, b.Size);
@@ -888,14 +962,26 @@ namespace fhhos4
 		IterativeSolver* solver = _impl->ActiveSolver();
 		solver->Tolerance = Tolerance;
 		solver->MaxIterations = MaxIterations;
+		SolveTimes::Scope krylov(SolveTimes::Krylov, 0);
 		solver->Solve(rhs, solution, xEquals0);
+		krylov.Stop();
 		callerX = solution;
 
 		result.Iterations = solver->IterationCount;
 		result.RelativeResidual = solver->LastIterationResult.NormalizedResidualNorm;
 		result.Converged = result.RelativeResidual < Tolerance;
-		if (Verbosity == 1 && _impl->Comm.IsRoot())
-			cout << "fhhos4: " << result.Iterations << " iterations, relative residual " << result.RelativeResidual << (result.Converged ? "" : " (not converged)") << ", " << Seconds(start) << " s" << endl;
+		if (Verbosity >= 1 && _impl->Comm.IsRoot())
+		{
+			double total = Seconds(start);
+			cout << "fhhos4: " << result.Iterations << " iterations, relative residual " << scientific << setprecision(2) << result.RelativeResidual << (result.Converged ? "" : " (not converged)") << ", " << defaultfloat << setprecision(6) << total << " s" << endl; // the residual as in the iterations
+			if (Verbosity >= 3)
+			{
+				vector<string> names(begin(SolveTimes::Names), end(SolveTimes::Names));
+				string& krylovName = names[SolveTimes::Krylov];
+				krylovName = _impl->Krylov == fhhos4::Krylov::None ? "Iterations outside the cycles" : krylovName + (_impl->Krylov == fhhos4::Krylov::FCG ? " (FCG)" : " (GCR)");
+				PrintTimes(names, SolveTimes::Current.Seconds, total, _impl->Multigrid->NumberOfLevels(), _impl->IsDistributed());
+			}
+		}
 		return result;
 	}
 

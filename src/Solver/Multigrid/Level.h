@@ -3,6 +3,7 @@
 #include "SmootherFactory.h"
 #include "../Krylov/FlexibleConjugateGradient.h"
 #include "../../Utils/ExportModule.h"
+#include "../../Utils/PhaseTimes.h"
 using namespace std;
 
 class Level
@@ -368,6 +369,7 @@ public:
 		}
 		else
 		{
+			SetupTimes::Scope phase(SetupTimes::CoarseOperators, this->FinerLevel->Number); // as in the coarsening of the finer level
 			if (this->UseGalerkinOperator)
 			{
 				Utils::Log() << "\t\tGalerkin operator   : "; Utils::Log().flush();
@@ -385,14 +387,19 @@ public:
 		if (!this->IsCoarsestLevel())
 		{
 			Utils::Log() << "\t\tProlongation        : "; Utils::Log().flush();
+			SetupTimes::Scope phase(SetupTimes::Prolongations, this->Number);
 			SetupProlongation();
+			phase.Stop();
 			Utils::Log() << ProlongationInfo() << endl;
 
 			Utils::Log() << "\t\tRestriction         : "; Utils::Log().flush();
+			phase.Switch(SetupTimes::Restrictions);
 			SetupRestriction();
+			phase.Stop();
 			Utils::Log() << RestrictionInfo() << endl;
 
 			Utils::Log() << "\t\tPreSmoothing        : "; Utils::Log().flush();
+			phase.Switch(SetupTimes::Smoothers);
 			// In single precision first, by blocks first (Diag on several processes)
 			if (this->SingleBlockOperator)
 				PreSmoother->Setup(*this->SingleBlockOperator, this->SingleDistributedOperator);

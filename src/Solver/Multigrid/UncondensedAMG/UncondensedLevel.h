@@ -11,6 +11,7 @@
 #include "../Level.h"
 #include "../../Direct/SingularSolver.h"
 #include "../../../Utils/SparseMatrixOps.h"
+#include "../../../Utils/PhaseTimes.h"
 using namespace std;
 
 // The aggregation of the faces of a mesh, as the prolongations need it (UncondensedLevel::BuildProlongation()): whether
@@ -556,9 +557,11 @@ public:
 		double actualCoarseningFactor = 0;
 		int nCoarsenings = 0;
 		bool allNeighbours = coarseningStgy == H_CoarsStgy::AgglomerationCoarseningByFaceNeighbours || coarseningStgy == H_CoarsStgy::MultipleAgglomerationCoarseningByFaceNeighbours;
+		SetupTimes::Scope phase(SetupTimes::Aggregation, this->Number);
 
 		while (!CoarseningCriteriaReached(coarseningStgy, requestedCoarseningFactor, nCoarsenings, actualCoarseningFactor))
 		{
+			phase.Switch(SetupTimes::Aggregation);
 			CoarseningPass pass(_cellBlockSize, fbs, Symmetric, _strongCouplingThreshold);
 			pass.CollapseBoundaryFaces = CollapseBoundaryFaces;
 			pass.VectorComponents = VectorComponents;
@@ -584,6 +587,7 @@ public:
 			// process, from the rows of its faces (read in place in the operator, those of the other processes fetched).
 			// The operator in double: null on the h-levels in single precision, whose local matrices are those of the finer
 			// level's last pass.
+			phase.Switch(SetupTimes::CoarseOperators);
 			const DistributedMatrix* A = this->DistributedOperator;
 			if (nCoarsenings == 0 && LocalOp->AssembledDistributed != (A ? (const void*)A : (const void*)this->SingleDistributedOperator))
 			{
@@ -592,13 +596,16 @@ public:
 			}
 
 			SparseMatrix passP, nextA_T_Tc, nextA_T_Fc;
+			phase.Switch(SetupTimes::Prolongations);
 			pass.ComputeProlongation(_coarseningProlong, _faceProlong, passA_T_T, *passA_T_F, LocalOp->Current, passP, nextA_T_Tc, nextA_T_Fc);
+			phase.Switch(SetupTimes::CoarseOperators);
 			LocalOp->Next.GalerkinProduct(LocalOp->Current, pass.AggregateCells, pass.AggregateCoarseFaces, pass.NCoarseFaces, pass.FaceRemoved, pass.FaceCoarseFace, passP);
 			LocalOp->Current.Swap(LocalOp->Next);
 			LocalOp->Assembled = nullptr;
 			LocalOp->AssembledDistributed = nullptr;
 
 			// The coarse faces renumbered as in CoarseFaceMap (owned, then ghosts)
+			phase.Switch(SetupTimes::Prolongations);
 			const vector<BigNumber>& position = distributed.CoarseFacePosition;
 			auto renumber = [&position](BigNumber cf) { return position[cf]; };
 			assert(passP.cols() == distributed.CoarseFaceMap->NLocal() * fbs && nextA_T_Fc.cols() == passP.cols()); // a permutation
@@ -608,9 +615,11 @@ public:
 				f = position[f];
 			// The coarse block A_F_T (non-symmetric matrix), as in CoarsenInFlatPasses(): complete on the aggregates of
 			// the process, whose fine faces are all local
+			phase.Switch(SetupTimes::CoarseOperators);
 			SparseMatrix nextA_F_Tc;
 			if (!Symmetric)
 				nextA_F_Tc = SparseMatrixOps::Multiply(SparseMatrixOps::Multiply(SparseMatrixOps::Transpose(passP), *passA_F_T), pass.Q_T());
+			phase.Stop();
 
 			chainedPassP.push_back(std::move(passP));
 
@@ -635,12 +644,14 @@ public:
 		_coarseFaceMap = passFaceMap;
 		// The operator of the level, assembled once (the rows of the coarse faces of other processes added to theirs), in
 		// precision T: its local rows in double, freed after the assembly
+		phase.Switch(SetupTimes::CoarseOperators);
 		{
 			SparseMatrix localRows = LocalOp->Current.Assemble(_coarseFaceMap->NLocal());
 			_distributedAc = DistributedMatrixOf<T>::AssembleFromLocalRows(_coarseFaceMap, localRows, fbs);
 		}
 		LocalOp->AssembledDistributed = &_distributedAc;
 		// The prolongation: the rows of the faces of the process
+		phase.Switch(SetupTimes::Prolongations);
 		SparseMatrix P = ChainFromCoarseSide(chainedPassP);
 		auto rows = make_shared<const IndexMap>(this->FaceMap->WithoutGhosts());
 		DistributedProlongation() = DistributedMatrixOf<T>::FromLocalColumns(rows, _coarseFaceMap, P, fbs, fbs);
@@ -807,8 +818,11 @@ public:
 		vector<BigNumber> fineFaceState;
 		IndexLists fineFaceCells;
 
+		SetupTimes::Scope phase(SetupTimes::Aggregation, this->Number);
+
 		while (!CoarseningCriteriaReached(coarseningStgy, requestedCoarseningFactor, nCoarsenings, actualCoarseningFactor))
 		{
+			phase.Switch(SetupTimes::Aggregation);
 			CoarseningPass pass(_cellBlockSize, _faceBlockSize, Symmetric, _strongCouplingThreshold);
 			pass.CollapseBoundaryFaces = CollapseBoundaryFaces;
 			pass.VectorComponents = VectorComponents;
@@ -830,6 +844,7 @@ public:
 			}
 
 			// Local matrices of the operator, if they don't come from the previous coarsening pass
+			phase.Switch(SetupTimes::CoarseOperators);
 			if (nCoarsenings == 0 && LocalOp->Assembled != (schur ? (const void*)schur : (const void*)Op()))
 			{
 				LocalOp->Current.Decompose(*schur, pass.CellFaces, pass.FaceCells, _faceBlockSize, Symmetric);
@@ -837,7 +852,9 @@ public:
 			}
 
 			SparseMatrix passP, nextA_T_Tc, nextA_T_Fc, nextA_F_Tc, nextA_F_Fc;
+			phase.Switch(SetupTimes::Prolongations);
 			pass.ComputeProlongation(_coarseningProlong, _faceProlong, passA_T_T, *passA_T_F, LocalOp->Current, passP, nextA_T_Tc, nextA_T_Fc);
+			phase.Switch(SetupTimes::CoarseOperators);
 			LocalOp->Next.GalerkinProduct(LocalOp->Current, pass.AggregateCells, pass.AggregateCoarseFaces, pass.NCoarseFaces, pass.FaceRemoved, pass.FaceCoarseFace, passP);
 			LocalOp->Current.Swap(LocalOp->Next);
 			LocalOp->Assembled = nullptr;
@@ -852,6 +869,7 @@ public:
 			}
 
 			// Global prolongation operator, and the face prolongation Q_F chained over the passes (if used)
+			phase.Switch(SetupTimes::Prolongations);
 			if (ComputeQ_F)
 			{
 				if (nCoarsenings == 0)
@@ -896,6 +914,7 @@ public:
 				}
 			}
 
+			phase.Stop();
 			actualCoarseningFactor = (double)this->A_T_F->cols() / (double)nextA_T_Fc.cols();
 			Utils::Log() << "\t\tCoarsening factor = " << actualCoarseningFactor << endl;
 			if (actualCoarseningFactor >= 10)
@@ -941,8 +960,10 @@ public:
 				coarseMesh.Symmetric = Symmetric;
 				coarseMesh.A_F_T = Symmetric ? nullptr : &A_F_Tc;
 				coarseMesh.BuildElementFaces(); // the coarse cells and faces are used by the reconstruction (Theta)
+				phase.Switch(SetupTimes::Prolongations);
 				SparseMatrix* P = BuildProlongation(_multigridProlong, faces, *this->A_T_T, *this->A_T_F, this->A_F_F, this->A_F_T, this->OperatorMatrix, coarseMesh, Q_T, &Q_F);
 				SetProlongation(P);
+				phase.Switch(SetupTimes::CoarseOperators);
 
 				this->A_T_Tc = std::move(A_T_Tc);
 				SparseMatrix Pt = SparseMatrixOps::Transpose(this->P);
@@ -956,6 +977,7 @@ public:
 			return;
 		}
 
+		phase.Switch(SetupTimes::Prolongations);
 		if (_passP.empty())
 			Prolongation() = InPrecision(ChainFromCoarseSide(chainedPassP)); // in double: that of the setup
 		this->A_T_Tc = std::move(A_T_Tc);
@@ -965,6 +987,7 @@ public:
 		if (ComputeCoarseA_F_F)
 			this->A_F_Fc = std::move(A_F_Fc);
 		// The operator of the level is only assembled here (for the smoothers and the coarse solver), in precision T
+		phase.Switch(SetupTimes::CoarseOperators);
 		this->Ac = LocalOp->Current.template Assemble<T>(this->A_T_Fc.cols() / _faceBlockSize);
 		LocalOp->Assembled = &this->Ac;
 	}
@@ -1925,7 +1948,9 @@ public:
 			Utils::Log() << ", coarsening factor = " << (nFine/nCoarse);
 		}
 		Utils::Log() << endl;
+		SetupTimes::Scope phase(SetupTimes::Smoothers, this->Number); // their sweep order
 		SetupDownwindOrder();
+		phase.Switch(SetupTimes::CycleMatrices);
 		const vector<BigNumber>* permutation = this->BlockPermutation;
 
 		// The levels in single precision on one process, in CSR (in block CSR: below): the operator of the cycle, a copy
@@ -2342,6 +2367,7 @@ public:
 			UncondensedLevelOf* coarse = dynamic_cast<UncondensedLevelOf*>(this->CoarserLevel);
 			if (this->CoarserLevel->ComesFrom == CoarseningType::P)
 			{
+				SetupTimes::Scope phase(SetupTimes::CoarseOperators, this->Number); // of the coarser level
 				// The p-level may be in another precision (that of the near null space functions, in double)
 				if (auto* inDouble = dynamic_cast<UncondensedLevelOf<double>*>(this->CoarserLevel))
 					inDouble->SetupOperatorByBlockExtraction();

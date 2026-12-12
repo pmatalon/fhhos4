@@ -1221,7 +1221,7 @@ TEST(UAMGLibrary, DefaultSmoothers)
 			uamg.PreSmoother = fhhos4::Smoother::Default;
 			uamg.PostSmoother = fhhos4::Smoother::Default;
 			uamg.Threads = threads;
-			uamg.Verbosity = 2; // prints the smoothers
+			uamg.Verbosity = 3; // prints the smoothers
 			::testing::internal::CaptureStdout();
 			if (symmetric)
 				uamg.SetupSym(system.A_TT, system.A_TF, system.A_FF, system.CellInterpOfOne, system.FaceInterpOfOne);
@@ -1257,7 +1257,7 @@ TEST(UAMGLibrary, ChebyshevSmoothers)
 		fhhos4::Solver uamg = ToySolver();
 		uamg.PreSmoother = smoother;
 		uamg.PostSmoother = fhhos4::Smoother::Default;
-		uamg.Verbosity = 2; // prints the smoothers
+		uamg.Verbosity = 3; // prints the smoothers
 		::testing::internal::CaptureStdout();
 		uamg.SetupSym(system.A_TT, system.A_TF, system.A_FF, system.CellInterpOfOne, system.FaceInterpOfOne);
 		Eigen::VectorXd x = Eigen::VectorXd::Zero(system.b.size());
@@ -1291,7 +1291,7 @@ TEST(UAMGLibrary, DefaultPostSmoother)
 		fhhos4::Solver uamg = ToySolver();
 		uamg.PreSmoother = preSmoother;
 		uamg.PostSmoother = fhhos4::Smoother::Default;
-		uamg.Verbosity = 2; // prints the smoothers
+		uamg.Verbosity = 3; // prints the smoothers
 		::testing::internal::CaptureStdout();
 		uamg.SetupSym(system.A_TT, system.A_TF, system.A_FF, system.CellInterpOfOne, system.FaceInterpOfOne);
 		Eigen::VectorXd x = Eigen::VectorXd::Zero(system.b.size());
@@ -1328,7 +1328,7 @@ TEST(UAMGLibrary, ReproducibleOnAnyNumberOfThreads)
 			uamg.PostSmoother = fhhos4::Smoother::Default;
 			uamg.Reproducibility = fhhos4::ReproducibilityMode::OnAnyNThreads;
 			uamg.Threads = threads;
-			uamg.Verbosity = 2; // prints the smoothers
+			uamg.Verbosity = 3; // prints the smoothers
 			::testing::internal::CaptureStdout();
 			setup(uamg);
 			Eigen::VectorXd x = Eigen::VectorXd::Zero(system.b.size());
@@ -1388,7 +1388,7 @@ TEST(UAMGLibrary, L1BlockGaussSeidelOnOneProcess)
 			uamg.FaceDegree = faceDegree;
 			uamg.PreSmoother = smoother;
 			uamg.PostSmoother = fhhos4::Smoother::Default;
-			uamg.Verbosity = 2; // prints the smoothers
+			uamg.Verbosity = 3; // prints the smoothers
 			::testing::internal::CaptureStdout();
 			uamg.SetupNonSym(blocks.A_TT, blocks.A_TF, blocks.A_FT, blocks.A_FF, Constants(system.CellInterpOfOne, blocks.A_TT.rows()), Constants(system.FaceInterpOfOne, blocks.A_FF.rows()));
 			Eigen::VectorXd x_T(blocks.A_TT.rows()), x_F = Eigen::VectorXd::Zero(blocks.A_FF.rows());
@@ -1631,7 +1631,7 @@ TEST(UAMGLibrary, L1Theta)
 		uamg.Threads = 4;
 		uamg.Tolerance = 1e-30; // never reached
 		uamg.MaxIterations = 3;
-		uamg.Verbosity = output ? 2 : 0; // prints the smoothers
+		uamg.Verbosity = output ? 3 : 0; // prints the smoothers
 		if (output)
 			::testing::internal::CaptureStdout();
 		uamg.SetupNonSym(system.A_TT, system.A_TF, system.A_FT, system.A_FF, system.CellInterpOfOne, system.FaceInterpOfOne);
@@ -1977,7 +1977,7 @@ TEST(UAMGLibrary, LeavesTheCallerUnchanged)
 	EXPECT_EQ(omp_get_max_threads(), threadsBefore);
 #endif
 
-	// Verbosity 2: fhhos4's messages, with the iterations, which change the precision of cout
+	// Verbosity 2: the iterations, which change the precision of cout
 	fhhos4::Solver verbose = ToySolver();
 	verbose.Verbosity = 2;
 	std::streamsize precision = std::cout.precision(7);
@@ -1987,7 +1987,7 @@ TEST(UAMGLibrary, LeavesTheCallerUnchanged)
 	x.setZero();
 	verbose.Solve(system.b, x);
 	output = ::testing::internal::GetCapturedStdout();
-	EXPECT_NE(output.find("Setup"), std::string::npos);
+	EXPECT_NE(output.find("Iteration"), std::string::npos);
 	EXPECT_EQ(std::cout.precision(), 7);
 	EXPECT_EQ(std::cout.flags(), flags);
 #ifdef _OPENMP
@@ -2197,7 +2197,7 @@ TEST(UAMGLibrary, PermuteInDownwindOrder)
 				uamg.Threads = 4;
 			}
 			uamg.PermuteInDownwindOrder = permute;
-			uamg.Verbosity = 2; // prints the downwind order
+			uamg.Verbosity = 3; // prints the downwind order
 			::testing::internal::CaptureStdout();
 			uamg.SetupNonSym(blocks.A_TT, blocks.A_TF, blocks.A_FT, blocks.A_FF, Constants(system.CellInterpOfOne, blocks.A_TT.rows()), Constants(system.FaceInterpOfOne, blocks.A_FF.rows()));
 			Eigen::VectorXd x_T(blocks.A_TT.rows()), x_F = Eigen::VectorXd::Zero(blocks.A_FF.rows());
