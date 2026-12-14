@@ -4,9 +4,12 @@
 //   gcruamg), including with L2-orthonormal bases, whose constant does not have coordinate 1. The program gives the
 //   library the uncondensed system (the library condenses it and computes the cell unknowns), or, when it needs the
 //   condensed system (the export of the linear system), solves it by the library on its condensed matrix (Solve(b, x)).
-// - UAMGMixedPrecisionProgram: mixed precision (-uamg-mixed: the levels in single precision), in the program and through
-//   the library, with the Chebyshev smoothers; UAMGMixedPrecisionGaussSeidelProgram: with the Gauss-Seidel smoothers.
-// - UAMGBlockCSRProgram: the operators in block CSR in double (-uamg-bcsr), in the program and through the library.
+// - UAMGMixedPrecisionProgram: mixed precision (-uamg-mixed: the levels in single precision) against double precision,
+//   with the Chebyshev smoothers; UAMGMixedPrecisionGaussSeidelProgram: with the Gauss-Seidel smoothers.
+// - UAMGBlockCSRProgram: the operators in block CSR in double (-uamg-bcsr) against CSR.
+// The cases vary the setup (bases, prolongations, p-coarsening, space); what acts the same in all of them is checked on
+// the representative cases only (RepresentativeCases()): the Krylov methods other than FCG, and the library's path in
+// the suites of mixed precision and block CSR.
 // - UAMGLibrary: the public API alone (<fhhos4>), on a hybrid system built here.
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -133,7 +136,7 @@ TEST(UAMGLibraryProgram, NotAPreconditionerOfTheConjugateGradient)
 	args.Discretization.PolyDegree = 1;
 	args.Solver.SolverCode = "cglibuamg";
 	args.Actions.UseCache = false;
-	EXPECT_THROW(RunDiffusionHHO(args), fhhos4::Error);
+	EXPECT_PRED_FORMAT2(::testing::IsSubstring, "libuamg can only be used alone or with -s fcg or gcr", ErrorMessage([&] { RunDiffusionHHO(args); }));
 }
 #endif
 
@@ -157,27 +160,62 @@ std::vector<LibraryCase> LibraryCases()
 	cases.push_back({ "Cube_tetra_n8_k1_orthonormal", "cube", "tetra", "", 8, 1, 3 });
 	cases.push_back({ "Cube_tetra_n8_k0_orthonormal_harmonic", "cube", "tetra", "", 8, 0, 3, P_CoarsStgy::Minus2, (int)UAMGProlongation::HarmonicExtensionOrInject });
 	cases.push_back({ "Cube_cart_n8_k2", "cube", "cart", "inhouse", 8, 2, -1 });
-	cases.push_back({ "Cube_cart_n8_k2_Q", "cube", "cart", "inhouse", 8, 2, -1, P_CoarsStgy::Minus2, 0, true });
+	// n = 6: the assembly in Q^2 + P^3 is long (2 s at n = 8, the solve 0.1 s)
+	cases.push_back({ "Cube_cart_n6_k2_Q", "cube", "cart", "inhouse", 6, 2, -1, P_CoarsStgy::Minus2, 0, true });
 #endif
 	return cases;
 }
 
 // Q^3 in 3D: faces of 16 DoFs (the kernels of block CSR for this size, in double and in single precision), and a p-level
-// Q^1 between Q^3 and Q^0. Only in the suites of block CSR, with one Krylov method: the assembly of the program is
-// long (the reconstruction in Q^3 + P^4: 2.5 s for 125 cells, the solve 0.01 s). n = 5: on the mesh n = 4, the traces
-// of the solution vanish on all the faces (the condensed right-hand side is rounding noise, which the condensations of
-// the program and of the library don't round alike).
+// Q^1 between Q^3 and Q^0. Only in the suites of block CSR and of mixed precision, with FCG, in the program: the
+// assembly is long (the reconstruction in Q^3 + P^4: 2.5 s for 125 cells, the solve 0.01 s). n = 5: on the mesh n = 4,
+// the traces of the solution vanish on all the faces (the condensed right-hand side is rounding noise, which the
+// condensations of the program and of the library don't round alike).
 std::vector<LibraryCase> HighDegreeQCases()
 {
 	return { { "Cube_cart_n5_k3_Q", "cube", "cart", "inhouse", 5, 3, -1, P_CoarsStgy::Minus2, 0, true } };
 }
 
+// One 2D and one 3D case with faces of several DoFs (block CSR applies) and a p-level, on which the suites check what
+// acts the same in all the cases: the Krylov methods other than FCG (in the solve; the cases vary the setup), and the
+// library's path in the suites of its parameters MixedPrecision and BlockCSRStorage (passed on to the solver as the
+// program's -uamg-mixed and -uamg-bcsr)
+bool IsRepresentativeCase(const LibraryCase& c)
+{
+	return c.Name == "Square_tri_n16_k1" || c.Name == "Cube_tetra_n8_k1_orthonormal";
+}
+
+std::vector<LibraryCase> RepresentativeCases()
+{
+	std::vector<LibraryCase> cases;
+	for (const LibraryCase& c : LibraryCases())
+		if (IsRepresentativeCase(c))
+			cases.push_back(c);
+	return cases;
+}
+
+// Block CSR is a storage of the operators: one case per size of the face blocks and per p-level. Not at k = 0 (faces of
+// one DoF on all the levels: the operators stay in CSR, UncondensedLevel::UsesBlockCSR()), nor the orthonormal variants
+// of Square_tri_n16_k1 (the bases and the prolongation change the values, not the blocks; the level below is of
+// degree 0).
+std::vector<LibraryCase> BlockCSRCases()
+{
+	std::vector<LibraryCase> cases;
+	for (const LibraryCase& c : LibraryCases())
+		if (c.K > 0 && c.Name.rfind("Square_tri_n16_k1_orthonormal", 0) != 0) // the name doesn't start with it
+			cases.push_back(c);
+	return cases;
+}
+
+std::string CaseAndSolverName(const ::testing::TestParamInfo<std::tuple<LibraryCase, std::string>>& info)
+{
+	return std::get<0>(info.param).Name + "_" + std::get<1>(info.param);
+}
+
 INSTANTIATE_TEST_SUITE_P(UAMGLibraryProgram, UAMGLibraryProgramTest,
-	::testing::Combine(::testing::ValuesIn(LibraryCases()), ::testing::Values("fcglibuamg", "gcrlibuamg", "libuamg")),
-	[](const ::testing::TestParamInfo<UAMGLibraryProgramTest::ParamType>& info)
-	{
-		return std::get<0>(info.param).Name + "_" + std::get<1>(info.param);
-	});
+	::testing::Combine(::testing::ValuesIn(LibraryCases()), ::testing::Values("fcglibuamg")), CaseAndSolverName);
+INSTANTIATE_TEST_SUITE_P(UAMGLibraryProgramKrylov, UAMGLibraryProgramTest,
+	::testing::Combine(::testing::ValuesIn(RepresentativeCases()), ::testing::Values("gcrlibuamg", "libuamg")), CaseAndSolverName);
 
 // U-AMG for a non-symmetric matrix (-uamg-nonsym: A_FT = A_TF^T given, all the blocks in full) on the symmetric matrix:
 // it coarsens its symmetric part (itself) and computes the Galerkin products of the matrix, equal to the symmetric
@@ -206,15 +244,16 @@ INSTANTIATE_TEST_SUITE_P(UAMGNonsymmetricProgram, UAMGNonsymmetricProgramTest, :
 	[](const ::testing::TestParamInfo<LibraryCase>& info) { return info.param.Name; });
 
 // Mixed precision (-uamg-mixed: the levels in single precision; with the Chebyshev smoothers, which have a single
-// precision version): the same iterations and solutions in the program (uamg, fcguamg, gcruamg) and through the library
-// (libuamg..., on the uncondensed and the condensed system), and those in double: the same levels (the setup in double), the iterations within 1 (equal here), the
-// same L2 error up to the tolerance
+// precision version) against double precision in the program (fcguamg; gcruamg and uamg on the representative cases):
+// the same levels (the setup in double), the iterations within 1 (equal here), the same L2 error up to the tolerance; on
+// the representative cases, through the library (fcglibuamg..., on the uncondensed and the condensed system), the
+// iterations and solution of the program
 class UAMGMixedPrecisionProgramTest : public ::testing::TestWithParam<std::tuple<LibraryCase, std::string>>
 {
 };
 
-// The mixed precision against the double precision in the program, and through the library against the program
-// (chebyshev: the Chebyshev smoothers, otherwise -smoothers bgs; nonsymmetric: -uamg-nonsym)
+// The mixed precision against the double precision in the program, and on the representative cases through the library
+// against the program (chebyshev: the Chebyshev smoothers, otherwise -smoothers bgs; nonsymmetric: -uamg-nonsym)
 void ExpectMixedPrecisionAsDouble(const LibraryCase& c, const std::string& programCode, bool chebyshev, bool nonsymmetric = false)
 {
 	std::string libraryCode = programCode;
@@ -226,6 +265,8 @@ void ExpectMixedPrecisionAsDouble(const LibraryCase& c, const std::string& progr
 	EXPECT_LT(program.IterationCount, 200); // converged (default maximum: 200)
 	EXPECT_NEAR(program.IterationCount, doublePrecision.IterationCount, 1) << programCode << smoothers;
 	EXPECT_NEAR(program.L2Error, doublePrecision.L2Error, 1e-6 * doublePrecision.L2Error) << programCode << smoothers;
+	if (!IsRepresentativeCase(c))
+		return;
 	for (bool exportSystem : { false, true })
 	{
 		ProgramResults library = RunCase(c, libraryCode, nonsymmetric, exportSystem, chebyshev, true);
@@ -235,7 +276,7 @@ void ExpectMixedPrecisionAsDouble(const LibraryCase& c, const std::string& progr
 	}
 }
 
-TEST_P(UAMGMixedPrecisionProgramTest, SameInProgramAndLibrary)
+TEST_P(UAMGMixedPrecisionProgramTest, SameAsDoublePrecision)
 {
 	auto [c, programCode] = GetParam();
 	ExpectMixedPrecisionAsDouble(c, programCode, true);
@@ -243,19 +284,13 @@ TEST_P(UAMGMixedPrecisionProgramTest, SameInProgramAndLibrary)
 
 #ifdef ENABLE_3D
 INSTANTIATE_TEST_SUITE_P(UAMGMixedPrecisionProgramQ, UAMGMixedPrecisionProgramTest,
-	::testing::Combine(::testing::ValuesIn(HighDegreeQCases()), ::testing::Values("fcguamg")),
-	[](const ::testing::TestParamInfo<UAMGMixedPrecisionProgramTest::ParamType>& info)
-	{
-		return std::get<0>(info.param).Name + "_" + std::get<1>(info.param);
-	});
+	::testing::Combine(::testing::ValuesIn(HighDegreeQCases()), ::testing::Values("fcguamg")), CaseAndSolverName);
 #endif
 
 INSTANTIATE_TEST_SUITE_P(UAMGMixedPrecisionProgram, UAMGMixedPrecisionProgramTest,
-	::testing::Combine(::testing::ValuesIn(LibraryCases()), ::testing::Values("fcguamg", "gcruamg", "uamg")),
-	[](const ::testing::TestParamInfo<UAMGMixedPrecisionProgramTest::ParamType>& info)
-	{
-		return std::get<0>(info.param).Name + "_" + std::get<1>(info.param);
-	});
+	::testing::Combine(::testing::ValuesIn(LibraryCases()), ::testing::Values("fcguamg")), CaseAndSolverName);
+INSTANTIATE_TEST_SUITE_P(UAMGMixedPrecisionProgramKrylov, UAMGMixedPrecisionProgramTest,
+	::testing::Combine(::testing::ValuesIn(RepresentativeCases()), ::testing::Values("gcruamg", "uamg")), CaseAndSolverName);
 
 // Mixed precision with the Gauss-Seidel smoothers (-smoothers bgs: the block Gauss-Seidel, scalar at degree 0, in block
 // CSR in single precision on the levels whose faces have several DoFs), as with the Chebyshev ones; also on the
@@ -264,7 +299,7 @@ class UAMGMixedPrecisionGaussSeidelProgramTest : public ::testing::TestWithParam
 {
 };
 
-TEST_P(UAMGMixedPrecisionGaussSeidelProgramTest, SameInProgramAndLibrary)
+TEST_P(UAMGMixedPrecisionGaussSeidelProgramTest, SameAsDoublePrecision)
 {
 	ExpectMixedPrecisionAsDouble(GetParam(), "fcguamg", false);
 }
@@ -279,8 +314,8 @@ INSTANTIATE_TEST_SUITE_P(UAMGMixedPrecisionGaussSeidelProgram, UAMGMixedPrecisio
 
 // The operators in block CSR in double (-uamg-bcsr; with the Chebyshev smoothers and the block Gauss-Seidel, which
 // support it): the same iterations and solutions as in CSR (to rounding: the products of the residuals, Lanczos'
-// estimates of lambdaMax), in the program (fcguamg) and through the library (fcglibuamg, on the uncondensed and the
-// condensed system)
+// estimates of lambdaMax), in the program (fcguamg) and, on the representative cases, through the library (fcglibuamg,
+// on the uncondensed and the condensed system)
 class UAMGBlockCSRProgramTest : public ::testing::TestWithParam<LibraryCase>
 {
 };
@@ -289,10 +324,13 @@ void ExpectBlockCSRAsCSR(const LibraryCase& c, bool chebyshev)
 {
 	ProgramResults csr = RunCase(c, "fcguamg", false, false, chebyshev);
 	EXPECT_LT(csr.IterationCount, 200);
-	for (auto [code, exportSystem] : { std::pair{ "fcguamg", false }, { "fcglibuamg", false }, { "fcglibuamg", true } })
+	std::vector<std::pair<std::string, bool>> runs = { { "fcguamg", false } }; // the solver code, -export lsys
+	if (IsRepresentativeCase(c))
+		runs.insert(runs.end(), { { "fcglibuamg", false }, { "fcglibuamg", true } });
+	for (const auto& [code, exportSystem] : runs)
 	{
 		ProgramResults blockCSR = RunCase(c, code, false, exportSystem, chebyshev, false, true);
-		std::string label = std::string(code) + " -uamg-bcsr" + (exportSystem ? " -export lsys" : "") + (chebyshev ? "" : " -smoothers bgs");
+		std::string label = code + " -uamg-bcsr" + (exportSystem ? " -export lsys" : "") + (chebyshev ? "" : " -smoothers bgs");
 		EXPECT_EQ(blockCSR.IterationCount, csr.IterationCount) << label;
 		EXPECT_NEAR(blockCSR.L2Error, csr.L2Error, 1e-10 * csr.L2Error) << label;
 	}
@@ -308,7 +346,7 @@ TEST_P(UAMGBlockCSRProgramTest, GaussSeidelSameAsCSR)
 	ExpectBlockCSRAsCSR(GetParam(), false);
 }
 
-INSTANTIATE_TEST_SUITE_P(UAMGBlockCSRProgram, UAMGBlockCSRProgramTest, ::testing::ValuesIn(LibraryCases()),
+INSTANTIATE_TEST_SUITE_P(UAMGBlockCSRProgram, UAMGBlockCSRProgramTest, ::testing::ValuesIn(BlockCSRCases()),
 	[](const ::testing::TestParamInfo<LibraryCase>& info) { return info.param.Name; });
 #ifdef ENABLE_3D
 INSTANTIATE_TEST_SUITE_P(UAMGBlockCSRProgramQ, UAMGBlockCSRProgramTest, ::testing::ValuesIn(HighDegreeQCases()),
@@ -326,7 +364,7 @@ TEST(UAMGNonsymmetricProgram, NotWithFCG)
 	args.Discretization.PolyDegree = 1;
 	args.Solver.SolverCode = "fcguamg";
 	args.Solver.MG.UAMGNonsymmetric = true;
-	EXPECT_EXIT(ApplyProgramArgumentDefaults(args), ::testing::ExitedWithCode(EXIT_FAILURE), "");
+	EXPECT_PRED_FORMAT2(::testing::IsSubstring, "the flexible conjugate gradient requires a symmetric matrix", ErrorMessage([&] { ApplyProgramArgumentDefaults(args); }));
 }
 
 #endif

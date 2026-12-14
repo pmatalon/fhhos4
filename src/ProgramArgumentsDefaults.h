@@ -3,13 +3,11 @@
 #include "Utils/Utils.h"
 using namespace std;
 
-// Prints the message as a fatal argument error and terminates the process.
-// Shared by main()'s CLI parsing and by ApplyProgramArgumentDefaults() below.
-inline void argument_error(string msg)
+// Refuses the arguments: throws fhhos4::Error (Utils::FatalError()), which main() prints before exiting with
+// EXIT_FAILURE, and which the tests catch. Shared by main()'s CLI parsing and by ApplyProgramArgumentDefaults() below.
+[[noreturn]] inline void argument_error(string msg)
 {
-	cout << Utils::BeginRed << "Argument error: " << msg << Utils::EndColor << endl;
-	cout << "------------------------- FAILURE -------------------------" << endl;
-	exit(EXIT_FAILURE);
+	Utils::FatalError(msg);
 }
 
 // The default pre-smoother of U-AMG, the library's and the program's (its post-smoother: the adjoint). For a symmetric

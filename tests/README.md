@@ -22,7 +22,7 @@ Most tests check the iteration counts of the numerical experiments of the papers
 - with the in-house meshes (2020 multigrid paper), the expected counts are **exactly** the paper's;
 - with GMSH meshes (the other papers), the current GMSH version produces slightly different meshes from the papers', so the counts can differ a little: the tests check the **current** counts, and give the paper's value next to each one (in the source, and in the failure message).
 
-The other assertions are a least-squares convergence-order slope, and (for intentionally-broken configurations) a degradation, an exception (`fhhos4::Error`) or a death-test exit code (invalid arguments).
+The other assertions are a least-squares convergence-order slope, and (for intentionally-broken configurations) a degradation or an exception (`fhhos4::Error`, invalid arguments included), checked by its message.
 
 ## How to run
 
@@ -34,7 +34,7 @@ ctest -E HPConfig                          # skip the slowest tests
 ./bin/fhhos4_tests --gtest_filter=*Kellogg*  # or filter the binary directly
 ```
 
-The full suite is 349 CTest cases and runs in about 8 minutes serially. The 8 `HPConfigTest` cases take about 2 minutes of it (~15 s each: N=128 with k=5 is the smallest size of the high-order paper); the other cases take less than 20 s each.
+The full suite is 369 CTest cases and runs in about 7.5 minutes serially. The 8 `HPConfigTest` cases take about 2 minutes of it (14 to 19 s each: N=128 with k=5 is the smallest size of the high-order paper); the other cases take less than 11 s each.
 
 ## GMSH meshes: reproducibility
 
@@ -58,13 +58,16 @@ A-priori convergence of the HHO discretization, independent of any solver study:
 - **`{Square,Cube}/ExactnessQTest.ReproducesASolutionOfQ2`** (4 cases: 2D, 3D × the default bases (Legendre), the monomials orthogonalized on each cell) — the solution of `-source poly`, x(1-x)y(1-y) (times z(1-z) in 3D), is in Q^2: HHO in Q reproduces it at k=2. With the orthogonalized bases, the cell basis is made of the first functions of the reconstruction basis. Assertion: L2 error < 1e-12.
   CLI: `./bin/fhhos4 -geo {square|cube} -mesh cart -mesher inhouse -poly-space q -source poly -s ch -k 2 -n 2 [-e-basis monomials -e-ogb 1]`
 
+- **`Cube/ConvergenceOrder3DTest.MatchesTheoreticalOrder`** (3 cases: k=0,1,2) — the orders in 3D, on the in-house Cartesian mesh, n=4,6,8, with the solution of `-source poly` (the default sine solution is not resolved on the meshes of a test in 3D: L2 error 0.7 at k=0, n=8). Assertion: least-squares slope within ±0.3 (current: 1.87, 3.19, 4.18).
+  CLI: `./bin/fhhos4 -geo cube -mesh cart -mesher inhouse -source poly -s ch -k {0|1|2} -n {4|6|8}`
+
 - **`Cube/GMSHCartesianCubeTest.SameAsInHouse`** (3 cases: k=0,1,2) — GMSH's Cartesian cube (hexahedra) is the in-house one: the same L2 error (within 1e-6 relative; GMSH's coordinates are exact to ~1e-12 only). It failed from 2022 to 2026-10-28: its quadrilateral faces were refused, the corners of its hexahedra and faces taken in an order of GMSH's nodes that no longer held, and the sides of the faces in their elements (their outer normals) not set.
   CLI: `./bin/fhhos4 -geo cube -mesh cart -mesher {gmsh|inhouse} -s ch -k {0|1|2} -n 8 -no-cache`
 
 - **`Cube/CubeMixedConditionsTest.Converges`** (2 cases: GMSH's `tetra`, `cart`) — the mixed conditions of the cube (`-bc m`): Dirichlet on its bottom face (z = 0, the boundary part `bottomBoundary` of `cube.inc.geo`), Neumann on the others. The test case had no boundary functions (`std::bad_function_call`), and the faces of GMSH's cube no name, so all were Neumann (a singular system: 200 iterations). No exact solution: FCG preconditioned by U-AMG through the library, k=1, n=8. Assertion: fewer than 40 iterations (26 and 8).
   CLI: `./bin/fhhos4 -geo cube -mesh {tetra|cart} -mesher gmsh -bc m -s fcglibuamg -k 1 -n 8 -no-cache`
 
-- **`CubeMixedConditions.RefusedWithoutBoundaryParts`** (1 case) — the in-house cube has no boundary parts, so all its faces would be Dirichlet: `-bc m` is refused (`Mesh::SetBoundaryConditions()`: mixed conditions with no Neumann or no Dirichlet face, on all the processes; also a GMSH mesh in cache older than its `.geo` file). Assertion: `fhhos4::Error`.
+- **`CubeMixedConditions.RefusedWithoutBoundaryParts`** (1 case) — the in-house cube has no boundary parts, so all its faces would be Dirichlet: `-bc m` is refused (`Mesh::SetBoundaryConditions()`: mixed conditions with no Neumann or no Dirichlet face, on all the processes; also a GMSH mesh in cache older than its `.geo` file). Assertion: `fhhos4::Error`, its message.
   CLI: `./bin/fhhos4 -geo cube -mesh cart -mesher inhouse -bc m -k 1 -n 8`
 
 ## `FullNeumannTest.cpp`
@@ -131,7 +134,7 @@ Validates *"Algebraic multigrid preconditioner for statically condensed systems 
 
 Validates *"High-order multigrid strategies for HHO discretizations of elliptic equations"* (Di Pietro, Matalon, Mycek, Rude, Numer. Linear Algebra Appl. 2022) — see `reproducibility/2022_high_order_strategies.md`. GMSH meshes. Reference: the bar charts of the accepted version (values in the LaTeX source).
 
-- **`HpStrategies2022.BasisNormalization_OrthonormalDiverges`** / **`BasisNormalization_OrthogonalConverges`** (2 cases) — §3.4.1: with local refinement, orthonormalized element bases (`-e-ogb 3`) make the multigrid diverge (death test, `EXIT_FAILURE`), while orthogonal bases (`-e-ogb 1`) converge (observed: 13 iterations; assertion ≤ 30; the paper gives no count).
+- **`HpStrategies2022.BasisNormalization_OrthonormalDiverges`** / **`BasisNormalization_OrthogonalConverges`** (2 cases) — §3.4.1: with local refinement, orthonormalized element bases (`-e-ogb 3`) make the multigrid diverge (`fhhos4::Error` "divergence of the solver"), while orthogonal bases (`-e-ogb 1`) converge (observed: 13 iterations; assertion ≤ 30; the paper gives no count).
   CLI: `./bin/fhhos4 -geo square4quadrants_tri_localref -no-cache -tc square -cs r -k 1 -n 32 -e-ogb {3|1}`
 
 - **`SquareCart/HPConfigTest.IterationCounts`** (8 cases: `{mg, fcgmg} × hp-config{1,2,3,4}`) — Figures 7 and 8: square, Cartesian mesh, k=5, n=128, tolerance 1e-12. Each hp-multigrid strategy (h-only, p→h, p→h with h-prolongation, hp→h), as a solver (`mg`) and as an FCG preconditioner (`fcgmg`).
@@ -139,7 +142,7 @@ Validates *"High-order multigrid strategies for HHO discretizations of elliptic 
   Expected: `mg` → 19, 11, 13, 19 (paper: identical) · `fcgmg` → 14, 8, 11, 14 (paper: 14, 8, 11, **16**).
 
 - **`SquareCart/ConvergenceOrderHighOrderTest.MatchesTheoreticalOrder`** (4 cases: k=2..5) — at high order, with hp-config 2 and a tight tolerance (1e-12), the L2 error should still follow the theoretical h^(k+2) order as n=16→32.
-  CLI: `./bin/fhhos4 -geo square -mesh cart -cs r -k {2..5} -n {16|32} -s fcgmg -tol 1e-12 -hp-config 2`
+  CLI: `./bin/fhhos4 -geo square -mesh cart -cs r -k {2..5} -n {16|32} -s fcgmg -tol 1e-12 -hp-config 2 -no-cache`
 
 ## `Biharmonic2023Test.cpp`
 
@@ -179,28 +182,28 @@ Regression tests for configurations that used to crash, and for the argument def
 - **`SquareCart/GCRTest.AsFastAsFCG`** (4 cases: `uamg` at k=0,1,2, `aggregamg` at k=0) — GCR (`-s gcr`, for non-symmetric matrices) preconditioned by the AMGs with the K-cycle, which then iterates with GCR on the coarse levels, on the symmetric matrices of the diffusion problem. GCR minimizes the residual norm where FCG minimizes the energy norm of the error: 0 to 3 more iterations measured, in 2D and 3D. Assertion: converges, in at most 3 more iterations than FCG.
   CLI: `./bin/fhhos4 -geo square -mesh cart -mesher inhouse -k {0|1|2} -n 32 -s {fcg|gcr}{uamg|aggregamg} -smoothers bgs`
 
-- **`Prolongation/GalerkinProlongationDefaultsTest`** (4 cases: `-prolong {4|5}` × 2 tests) — no solve, only `ApplyProgramArgumentDefaults`. With the default solver, the prolongations that require the Galerkin operator enable it; with an explicit `-s mg` and no `-g 1`, they are rejected (death test, `EXIT_FAILURE`).
+- **`Prolongation/GalerkinProlongationDefaultsTest`** (4 cases: `-prolong {4|5}` × 2 tests) — no solve, only `ApplyProgramArgumentDefaults`. With the default solver, the prolongations that require the Galerkin operator enable it; with an explicit `-s mg` and no `-g 1`, they are rejected (`fhhos4::Error`, its message).
 
 - **`HPCoarsening/UAMGHPCoarseningDefaultsTest.PThenHAtHighOrder`** (3 cases: k=0,1,2) and **`UAMGHPCoarseningDefaults.ExplicitStrategyKept`** (1 case) — no solve, only `ApplyProgramArgumentDefaults`. The default hp-coarsening strategy of U-AMG is p, then h (`-hp-cs p_h`) at k ≥ 1, h only at k=0; the other solvers (here `mg`) keep h only; an explicit `-hp-cs` is kept.
   CLI: `./bin/fhhos4 -geo square -mesh cart -mesher inhouse -k {0|1|2} -s {fcguamg|mg} [-hp-cs h]`
 
-- **`UAMGSmootherDefaults.ChebyshevOnSymmetricMatrices`** (1 case) — no solve, only `ApplyProgramArgumentDefaults`. The default smoothers of U-AMG on a symmetric matrix are the library's, block Chebyshev of the fourth kind (`bcheb4`, the post-smoother the same), of degree 2 (K(2,2)), whose results don't depend on the numbers of threads and processes; the degree of an explicit `-cycle` is kept; the library's l1 hybrid block Gauss-Seidel for a non-symmetric matrix (`-uamg-nonsym`), block Gauss-Seidel for the other multigrids (`mg`); an explicit `-smoothers` is kept. With `-reproducibility on-fixed-nthreads` the same; with `on-any-nthreads`, the l1 block Gauss-Seidel (`l1bgs`, sequential in each process) for a non-symmetric matrix, and a hybrid smoother set (here the post-smoother `l1hrbgs`) is an argument error (a death test), accepted in `on-fixed-nthreads`. The tests of U-AMG above and below set `-smoothers bgs`, the papers' smoother (the default up to release 1.4), unless they say otherwise.
+- **`UAMGSmootherDefaults.ChebyshevOnSymmetricMatrices`** (1 case) — no solve, only `ApplyProgramArgumentDefaults`. The default smoothers of U-AMG on a symmetric matrix are the library's, block Chebyshev of the fourth kind (`bcheb4`, the post-smoother the same), of degree 2 (K(2,2)), whose results don't depend on the numbers of threads and processes; the degree of an explicit `-cycle` is kept; the library's l1 hybrid block Gauss-Seidel for a non-symmetric matrix (`-uamg-nonsym`), block Gauss-Seidel for the other multigrids (`mg`); an explicit `-smoothers` is kept. With `-reproducibility on-fixed-nthreads` the same; with `on-any-nthreads`, the l1 block Gauss-Seidel (`l1bgs`, sequential in each process) for a non-symmetric matrix, and a hybrid smoother set (here the post-smoother `l1hrbgs`) is an argument error (its message), accepted in `on-fixed-nthreads`. The tests of U-AMG above and below set `-smoothers bgs`, the papers' smoother (the default up to release 1.4), unless they say otherwise.
   CLI: `./bin/fhhos4 -geo square -mesh cart -mesher inhouse -k 1 -s {fcguamg [-cycle K,1,1]|gcruamg -uamg-nonsym|mg|fcguamg -smoothers bgs}`
 
 - **`Kellogg/UAMGConstantRescalingTest.Converges`** (6 cases: k=0,1 × orthonormal bases on the cells and faces, the cells only, the faces only) — U-AMG with bases where the constant function does not have coordinate 1 (orthonormal: √|T| on a cell, √|F| on a face), on the Kellogg problem with a mesh graded towards the center (`square4quadrants_tri_localref.geo`: cells 1e5 times smaller there). The coarsening of the 2023 AMG paper assumes that the constant has the same coordinate in all the bases (its Q_T, Q_F and trace Π have coefficients 1); `UncondensedLevel::CoarsenMesh()` rescales the constant modes to make it hold. Without it, FCG stopped at its 200 iterations, or the coarse operator overflowed (orthonormal faces only). Assertion: converges in ≤ 25 iterations (16-21 measured; 14-18 with the default bases).
 
 - **`Kellogg/UAMGHarmonicExtensionTest.Converges`** (8 cases: k=0,1 × the default bases, orthonormal bases on the cells and faces, the cells only, the faces only) — the coarsening prolongation `-coarsening-prolong 10` (`HarmonicExtensionOrInject`): on the faces interior to an aggregate, the local solve of their rows of the operator, the kept faces injected (the paper's `Q_F^smooth` with ω = 1). It converts no cell value into face values (no trace Π of the coarse cells), and uses no `A_TT`. The problem of `UAMGConstantRescalingTest`. Assertion: converges in ≤ 25 iterations.
 
-- **`UAMGHarmonicExtension.OnlyChained`** (1 case) — `-coarsening-prolong 10` with another multigrid prolongation than the chained coarsening prolongations (`-prolong 6`) is refused (`fhhos4::Error`): it is only implemented in the flat coarsening passes, chained.
+- **`UAMGHarmonicExtension.OnlyChained`** (1 case) — `-coarsening-prolong 10` with another multigrid prolongation than the chained coarsening prolongations (`-prolong 6`) is refused (`fhhos4::Error`, its message): it is only implemented in the flat coarsening passes, chained.
   CLI: `./bin/fhhos4 -geo 2D/square4quadrants_tri_localref.geo -tc kellogg -n 16 -k {0|1} -s fcguamg -smoothers bgs [-coarsening-prolong 10] -e-ogb {3|1} -f-ogb {3|1} -no-cache`
 
 - **`SquarePoly/PolygonalMeshUAMGTest.Converges`** (3 cases: k=0, k=1 with the default hp-coarsening (p, then h) and with `-hp-cs h`) — U-AMG on a polygonal mesh built with `-polymesh-fcs n` (the fine faces are kept), where neighbouring polygons share several faces. U-AMG listed such a neighbour once per shared face, and the ordering of the cells for the pairwise aggregation wrote past the end of its array (heap corruption, crash). Sequential. Assertion: converges in ≤ 30 iterations.
 
 - **`SquarePoly/PolygonalMeshHarmonicExtensionTest.Converges`** (2 cases: k=0, and k=1 with `-hp-cs h`) — `-coarsening-prolong 10` on the same meshes, where an aggregate of two polygons that share several faces has several removed faces, coupled to each other: their rows are solved together (a dense LU; at k=1 with `-hp-cs h`, blocks of 2 DoFs). Sequential. Assertion: converges in ≤ 30 iterations.
-  CLI: `./bin/fhhos4 -geo square -mesh poly -polymesh-fcs n -k {0|1} -n 64 -s fcguamg -smoothers bgs [-coarsening-prolong 10] [-hp-cs h] -threads 1`
+  CLI: `./bin/fhhos4 -geo square -mesh poly -polymesh-fcs n -k {0|1} -n 64 -s fcguamg -smoothers bgs [-coarsening-prolong 10] [-hp-cs h] -threads 1 -no-cache`
 
 - **`SquarePoly/PolygonalMeshMultigridDefaultsTest.Converges`** (2 cases: k=0,1) — the geometric multigrid with its default options on a polygonal mesh. The default coarsening strategy was the independent remeshing by GMSH (`-cs m`), which these meshes, built by agglomeration, don't support: it is now the agglomeration coarsening (`-cs n`). Sequential. Assertions: that default, and convergence in ≤ 30 iterations.
-  CLI: `./bin/fhhos4 -geo square -mesh poly -k {0|1} -n 64 -s mg -threads 1`
+  CLI: `./bin/fhhos4 -geo square -mesh poly -k {0|1} -n 64 -s mg -threads 1 -no-cache`
 
 - **`Sizes/ThreadLocalTest`** (18 cases: `ResultsFollowIterationOrder` and `CoeffsFillMatrix` × loop sizes {0, 3, 1000} × {1, 4, 16} threads) and **`ThreadLocalNestedTest.CoeffsFillMatrix`** (1 case) — unit tests of `ThreadLocal`/`ThreadLocalCoeffs` (`src/Utils/Parallelism.h`): with `schedule(static)`, the thread-local results taken in thread order follow the iteration order; every coefficient added in a parallel loop ends up in the matrix, including in a loop nested in another parallel loop (executed by the calling thread only).
 
@@ -221,6 +224,19 @@ Unit tests of the parallel sparse matrix operations used in the setup of U-AMG (
 - **`SparseMatrixOpsTest.TripleProductGivesEigenProduct`** (1 case) — the Galerkin product as computed in the U-AMG setup, vs. Eigen's `P.transpose() * S.selfadjointView<Eigen::Lower>() * P`.
 - **`SparseMatrixOpsTest.FullFromLowerGivesSelfAdjointView`** (1 case) — `FullFromLower(S)` vs. Eigen's `S.selfadjointView<Eigen::Lower>()`.
 - **`SparseMatrixOpsTest.SelectRowsGivesCopiedRows`** (1 case) — `SelectRows` vs. the rows copied by `NonZeroCoefficients::CopyRows`.
+
+## `ParallelReductionsTest.cpp`
+
+Unit tests of the reductions of the solvers by blocks of rows (`src/Utils/Communicator.h`, namespace `Parallel`), on
+random vectors of 0 to 4M + 5 rows, with 1, 3 and 8 threads:
+
+- **`ParallelReductionsTest.SameResultsWhateverTheNumberOfThreads`** (1 case) — `Dot()`, `SquaredNorm()`, `Norm()`, in
+  double and in float: the same results bit for bit on any number of threads; on one block (at most 4096 rows), those of
+  Eigen's whole-vector operations.
+- **`ParallelReductionsTest.RowBlocks`** (1 case) — the blocks: at most `RowBlocks::MaxCount`, covering the rows, of a
+  multiple of 4096 rows.
+- **`ParallelReductionsTest.FusedPassGivesSeparateOperations`** (1 case) — a pass that updates then reduces each block
+  (the fused passes of the Krylov methods) gives the separate operations' results, bit for bit.
 
 ## `StaticCondensationTest.cpp`
 
@@ -377,33 +393,37 @@ Unit tests of the discretization inferred from the blocks (`src/Solver/Discretiz
 
 Tests of the library `fhhos4` (`library/`), the U-AMG of fhhos4 for other codes (`fhhos4::Solver`, `#include <fhhos4>`).
 
-- **`UAMGLibraryProgram/UAMGLibraryProgramTest.SameAsProgram`** (36 cases: Square-tri n=16 k=0,1, k=1 with orthonormal bases, with orthonormal bases and `-coarsening-prolong 10` (`Prolongation::HarmonicExtension` in the library), and k=3 with the p-coarsening straight to degree 0 (`-p-cs =0`, `PCoarsening::ToZero` in the library: it differs from the default from k = 3), Cube-tet n=8 k=0 with default and orthonormal bases, with orthonormal bases and `-coarsening-prolong 10`, k=1 orthonormal, Cube-cart n=8 k=2, and in Q (`-poly-space q`, `PolynomialSpace::Q` in the library: blocks of Q^k, a p-level Q^1 at k = 3) Square-cart n=16 k=3, Cube-cart n=8 k=2 × `fcglibuamg`, `gcrlibuamg`, `libuamg`) — the program runs U-AMG through the library (`Solver/LibraryUAMG.cpp`), as an external code calls it, and must get the iteration count and the L2 error (to 1e-6 relative) of the U-AMG compiled in it (`fcguamg`, `gcruamg`, `uamg`), on the uncondensed system (the program gives the blocks and the right-hand sides of the cells and faces, `SetupSym()` and `Solve(b_T, b_F, x_T, x_F)`: the library condenses the system and computes the cell unknowns) and on the condensed one (`-export lsys`, into a temporary directory: the program needs the condensed system, sets the library up from the blocks and solves by `Solve(b, x)`).
-  CLI: `./bin/fhhos4 -geo {square|cube} -mesh {tri|tetra|cart} -n {16|8} -k {0|1|2|3} -s {fcglibuamg|fcguamg|gcrlibuamg|gcruamg|libuamg|uamg} [-p-cs =0] [-poly-space q] [-export lsys] [-e-ogb 3 -f-ogb 3] -smoothers bgs -no-cache`
+The suites below run the program on 12 cases, which vary the setup: Square-tri n=16 k=0,1, k=1 with orthonormal bases, with orthonormal bases and `-coarsening-prolong 10` (`Prolongation::HarmonicExtension` in the library), and k=3 with the p-coarsening straight to degree 0 (`-p-cs =0`, `PCoarsening::ToZero` in the library: it differs from the default from k = 3), Cube-tet n=8 k=0 with default and orthonormal bases, with orthonormal bases and `-coarsening-prolong 10`, k=1 orthonormal, Cube-cart n=8 k=2, and in Q (`-poly-space q`, `PolynomialSpace::Q` in the library: blocks of Q^k, a p-level Q^1 at k = 3) Square-cart n=16 k=3, Cube-cart n=6 k=2 (n=6: the assembly in Q is long, 2 s at n=8). What acts the same in all the cases is checked on two **representative cases** only (Square-tri n=16 k=1, Cube-tet n=8 k=1 orthonormal: faces of several DoFs and a p-level): the Krylov methods other than FCG (they act in the solve), and the library's path in the suites of its parameters `MixedPrecision` and `BlockCSRStorage` (passed on to the solver as the program's `-uamg-mixed` and `-uamg-bcsr`).
 
-- **`UAMGLibraryProgram.NotAPreconditionerOfTheConjugateGradient`** (1 case) — `-s cglibuamg` is refused: the library gives U-AMG with its own Krylov method only (with the K-cycle, it is a non-linear preconditioner).
+- **`UAMGLibraryProgram/UAMGLibraryProgramTest.SameAsProgram`** (12 cases: the cases × `fcglibuamg`; and `UAMGLibraryProgramKrylov`, 4 cases: the representative cases × `gcrlibuamg`, `libuamg`) — the program runs U-AMG through the library (`Solver/LibraryUAMG.cpp`), as an external code calls it, and must get the iteration count and the L2 error (to 1e-6 relative) of the U-AMG compiled in it (`fcguamg`, `gcruamg`, `uamg`), on the uncondensed system (the program gives the blocks and the right-hand sides of the cells and faces, `SetupSym()` and `Solve(b_T, b_F, x_T, x_F)`: the library condenses the system and computes the cell unknowns) and on the condensed one (`-export lsys`, into a temporary directory: the program needs the condensed system, sets the library up from the blocks and solves by `Solve(b, x)`).
+  CLI: `./bin/fhhos4 -geo {square|cube} -mesh {tri|tetra|cart} -n {16|8|6} -k {0|1|2|3} -s {fcglibuamg|fcguamg|gcrlibuamg|gcruamg|libuamg|uamg} [-p-cs =0] [-poly-space q] [-export lsys] [-e-ogb 3 -f-ogb 3] -smoothers bgs -no-cache`
 
-- **`UAMGNonsymmetricProgram/UAMGNonsymmetricProgramTest.SameAsSymmetric`** (12 cases: the cases of `SameAsProgram`) — U-AMG for a non-symmetric matrix (`-uamg-nonsym`: `A_FT = A_TF^T` given, all the blocks in full) on the symmetric matrix of the problem, in the program (`gcruamg`) and through the library (`gcrlibuamg`: `SetupNonSym()`, on the uncondensed system and with `-export lsys` on the condensed one). It coarsens the symmetric part of the matrix (the matrix itself) and computes the Galerkin products of the matrix, equal to the symmetric ones up to rounding: it must get the iteration count and the L2 error (to 1e-6 relative) of the symmetric U-AMG (`gcruamg`).
-  CLI: `./bin/fhhos4 -geo {square|cube} -mesh {tri|tetra|cart} -n {16|8} -k {0|1|2|3} -s {gcruamg|gcrlibuamg} [-p-cs =0] [-uamg-nonsym] [-export lsys] [-e-ogb 3 -f-ogb 3] -smoothers bgs -no-cache`
+- **`UAMGLibraryProgram.NotAPreconditionerOfTheConjugateGradient`** (1 case) — `-s cglibuamg` is refused (`fhhos4::Error`, its message): the library gives U-AMG with its own Krylov method only (with the K-cycle, it is a non-linear preconditioner).
 
-- **`UAMGBlockCSRProgram/UAMGBlockCSRProgramTest.SameAsCSR`** (12 cases: the cases of `SameAsProgram`; and `UAMGBlockCSRProgramQ`, 1 case: Cube-cart n=5 k=3 in Q, faces of 16 DoFs and a p-level Q^1, only here and in `UAMGMixedPrecisionProgramQ` with `fcguamg`: the assembly of the program in Q^3 is long, 2.5 s for its 125 cells; n=5: on the mesh n=4 the traces of the solution vanish on all the faces, and the condensed right-hand side is rounding noise) — the operators
+- **`UAMGNonsymmetricProgram/UAMGNonsymmetricProgramTest.SameAsSymmetric`** (12 cases: the cases) — U-AMG for a non-symmetric matrix (`-uamg-nonsym`: `A_FT = A_TF^T` given, all the blocks in full) on the symmetric matrix of the problem, in the program (`gcruamg`) and through the library (`gcrlibuamg`: `SetupNonSym()`, on the uncondensed system and with `-export lsys` on the condensed one). It coarsens the symmetric part of the matrix (the matrix itself) and computes the Galerkin products of the matrix, equal to the symmetric ones up to rounding: it must get the iteration count and the L2 error (to 1e-6 relative) of the symmetric U-AMG (`gcruamg`).
+  CLI: `./bin/fhhos4 -geo {square|cube} -mesh {tri|tetra|cart} -n {16|8|6} -k {0|1|2|3} -s {gcruamg|gcrlibuamg} [-p-cs =0] [-uamg-nonsym] [-export lsys] [-e-ogb 3 -f-ogb 3] -smoothers bgs -no-cache`
+
+- **`UAMGBlockCSRProgram/UAMGBlockCSRProgramTest.SameAsCSR`** (6 cases: the cases of degree k ≥ 1 but the orthonormal variants of Square-tri k=1; and `UAMGBlockCSRProgramQ`, 1 case: Cube-cart n=5 k=3 in Q, faces of 16 DoFs and a p-level Q^1, only here and in `UAMGMixedPrecisionProgramQ` with `fcguamg`: the assembly of the program in Q^3 is long, 2.5 s for its 125 cells; n=5: on the mesh n=4 the traces of the solution vanish on all the faces, and the condensed right-hand side is rounding noise) — the operators
   of the levels whose faces have several DoFs in block CSR in double (`-uamg-bcsr`, the library's `BlockCSRStorage`), with
-  the Chebyshev smoothers of the fourth kind of degree 2: in the program (`fcguamg`) and through the library (`fcglibuamg`,
-  with and without `-export lsys`), the iteration count of the CSR storage and its L2 error
-  (to 1e-10 relative; the estimates of `lambdaMax` differ at rounding).
-- **`UAMGBlockCSRProgram/UAMGBlockCSRProgramTest.GaussSeidelSameAsCSR`** (the 13 cases of `SameAsCSR`) — the same with
+  the Chebyshev smoothers of the fourth kind of degree 2: in the program (`fcguamg`) and, on the representative cases,
+  through the library (`fcglibuamg`, with and without `-export lsys`), the iteration count of the CSR storage and its L2
+  error (to 1e-10 relative; the estimates of `lambdaMax` differ at rounding). Block CSR is a storage: one case per size of
+  the face blocks and per p-level. Not at k=0, where the faces of all the levels have one DoF and the operators stay in
+  CSR (`UncondensedLevel::UsesBlockCSR()`), nor the orthonormal variants (other values, the same blocks).
+- **`UAMGBlockCSRProgram/UAMGBlockCSRProgramTest.GaussSeidelSameAsCSR`** (the 7 cases of `SameAsCSR`) — the same with
   the block Gauss-Seidel smoothers (`-smoothers bgs`): the iteration count of the CSR storage and its L2 error (to 1e-10
   relative; the sweeps are those of CSR, bit for bit, the residuals' products differ at rounding).
 
-- **`UAMGMixedPrecisionProgram/UAMGMixedPrecisionProgramTest.SameInProgramAndLibrary`** (36 cases: the cases of `SameAsProgram` × `fcguamg`, `gcruamg`, `uamg`; and `UAMGMixedPrecisionProgramQ`, 1 case: Cube-cart n=5 k=3 in Q × `fcguamg`) — the levels of U-AMG in single precision (`-uamg-mixed`, the library's `MixedPrecision`), with the Chebyshev smoothers of the fourth kind of degree 2 (the library's default for a symmetric matrix; the single precision supports only them): in the program and through the library (`fcglibuamg`..., with and without `-export lsys`), the same iteration count and L2 error (to 1e-6 relative); against the levels in double (the same levels: the setup computes in double), the iteration count within 1 (equal in the 37 cases) and the same L2 error (to 1e-6 relative). `uamg`: the cycles alone, each one on the residual of the current solution, in double.
+- **`UAMGMixedPrecisionProgram/UAMGMixedPrecisionProgramTest.SameAsDoublePrecision`** (12 cases: the cases × `fcguamg`; `UAMGMixedPrecisionProgramKrylov`, 4 cases: the representative cases × `gcruamg`, `uamg`; and `UAMGMixedPrecisionProgramQ`, 1 case: Cube-cart n=5 k=3 in Q × `fcguamg`) — the levels of U-AMG in single precision (`-uamg-mixed`, the library's `MixedPrecision`), with the Chebyshev smoothers of the fourth kind of degree 2 (the library's default for a symmetric matrix; the single precision supports only them): against the levels in double (the same levels: the setup computes in double), the iteration count within 1 (equal in the 17 cases) and the same L2 error (to 1e-6 relative); on the representative cases, through the library (`fcglibuamg`..., with and without `-export lsys`), the same iteration count and L2 error (to 1e-6 relative) as in the program. `uamg`: the cycles alone, each one on the residual of the current solution, in double.
 
-- **`UAMGMixedPrecisionGaussSeidelProgram/UAMGMixedPrecisionGaussSeidelProgramTest.SameInProgramAndLibrary`** and
-  **`.Nonsymmetric`** (12 cases each: the cases of `SameAsProgram`) — the same with the Gauss-Seidel smoothers
+- **`UAMGMixedPrecisionGaussSeidelProgram/UAMGMixedPrecisionGaussSeidelProgramTest.SameAsDoublePrecision`** and
+  **`.Nonsymmetric`** (12 cases each: the cases) — the same with the Gauss-Seidel smoothers
   (`-smoothers bgs`: the block Gauss-Seidel, in block CSR in single precision on the levels whose faces have several
   DoFs, the scalar one at degree 0), with `fcguamg`, and on the non-symmetric path (`gcruamg -uamg-nonsym`,
   `gcrlibuamg`: the mixed precision for a non-symmetric matrix): the iteration count of the levels in double within 1,
-  the same L2 error (to 1e-6 relative), the program's iterations through the library.
+  the same L2 error (to 1e-6 relative); on the representative cases, the program's iterations through the library.
 
-- **`UAMGNonsymmetricProgram.NotWithFCG`** (1 case) — `-uamg-nonsym` refuses `-s fcguamg` (FCG requires a symmetric matrix): death test (`EXIT_FAILURE`).
+- **`UAMGNonsymmetricProgram.NotWithFCG`** (1 case) — `-uamg-nonsym` refuses `-s fcguamg` (FCG requires a symmetric matrix): `fhhos4::Error`, its message.
 
 - **`UAMGNonsymmetricProgram.L1HybridGaussSeidel`** (1 case) — Cube-tet n=4 k=2, `gcruamg -uamg-nonsym`, its default smoothers, the l1 hybrid block Gauss-Seidel (`l1hbgs,l1hrbgs`), on 2 threads: 61 iterations (with `-smoothers hbgs,hrbgs`, the cycle diverges: 200, the maximum; 34 on one thread).
   CLI: `./bin/fhhos4 -geo cube -mesh tetra -n 4 -k 2 -s gcruamg -uamg-nonsym -threads 2 -no-cache`
@@ -440,7 +460,7 @@ Not in `fhhos4_tests`: a ctest test of a build with `-DENABLE_PYTHON=ON` (e.g. `
 
 ## Coverage summary
 
-- 409 CTest cases total across the 20 files above, exercising `Program_Diffusion_HHO` (diffusion problems) and `Program_BiHarmonic_HHO` (biharmonic problem in mixed form), with the HHO discretization and static condensation, and the library `fhhos4`.
+- 369 CTest cases total across the 21 files above, exercising `Program_Diffusion_HHO` (diffusion problems) and `Program_BiHarmonic_HHO` (biharmonic problem in mixed form), with the HHO discretization and static condensation, and the library `fhhos4`.
 - Dimensions: 2D and 3D. No 1D coverage (the run helpers throw for it, consistent with `ENABLE_1D=OFF` by default).
 - Meshes: in-house `cart`, `stri`, `quad`, `stetra`; GMSH `cart`, `tri`, `tetra`, and a locally refined mesh; polygonal meshes (`poly`, CGAL) built from a GMSH Cartesian mesh, with and without interface collapsing (`-polymesh-fcs c|n`).
 - Polynomial spaces: P, and Q (`-poly-space q`) on Cartesian meshes (convergence, U-AMG in the program and through the library).
@@ -459,5 +479,6 @@ Drop a new `*.cpp` file under `tests/` — it's picked up automatically by the C
 - `fhhos4_tests::SequentialExecution` — sequential execution (`-threads 1`) while in scope, for results that depend on the thread scheduling.
 - `fhhos4_tests::SyncGlobalProgramState<Dim>(args)` — synchronizes global state (`Utils::ProgramArgs`, mesh directories, GMSH cache flags) that mesh-construction code reads directly; called automatically by the run helpers.
 - `fhhos4_tests::EstimateConvergenceOrder(h, errors)` — least-squares log-log slope, for convergence-order assertions.
+- `fhhos4_tests::ErrorMessage(run)` — the message of the `fhhos4::Error` that `run` throws, for refused configurations.
 
-A run that's expected to diverge (`Utils::FatalError`) throws `fhhos4::Error`, so wrap the call in GTest's `EXPECT_THROW`/`ASSERT_THROW`. Invalid arguments (`argument_error()`, from `ApplyProgramArgumentDefaults`) still terminate the process: use `EXPECT_EXIT`/`ASSERT_EXIT` for them.
+A run that's expected to diverge (`Utils::FatalError`) or invalid arguments (`argument_error()`, from `ApplyProgramArgumentDefaults`) throw `fhhos4::Error`: check its message with `fhhos4_tests::ErrorMessage()` (empty if nothing is thrown), `EXPECT_PRED_FORMAT2(::testing::IsSubstring, "divergence of the solver", ErrorMessage([&] { RunDiffusionHHO(args); }))`, so that another error (a mesh file not found...) doesn't pass for the expected one.

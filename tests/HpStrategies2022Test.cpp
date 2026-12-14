@@ -68,6 +68,7 @@ namespace
 		args.Solver.MG.H_CS = H_CoarsStgy::GMSHSplittingRefinement; // -cs r
 		args.Solver.SolverCode = solverCode;
 		args.Solver.Tolerance = tolerance;
+		args.Actions.UseCache = false; // -no-cache
 		return args;
 	}
 }
@@ -79,7 +80,7 @@ namespace
 TEST(HpStrategies2022, BasisNormalization_OrthonormalDiverges)
 {
 	ProgramArguments args = LocalRefArgs(/*elemBasisOrthogonalizeCode*/ 3, /*n*/ 32, "mg");
-	EXPECT_THROW(RunDiffusionHHO(args), fhhos4::Error);
+	EXPECT_PRED_FORMAT2(::testing::IsSubstring, "divergence of the solver", ErrorMessage([&] { RunDiffusionHHO(args); }));
 }
 
 //   ./bin/fhhos4 -geo square4quadrants_tri_localref -no-cache -tc square -cs r -k 1 -n 32 -e-ogb 1
@@ -107,7 +108,6 @@ TEST_P(HPConfigTest, IterationCounts)
 	auto [solverCode, hpConfig, e] = GetParam();
 
 	ProgramArguments args = SquareCartArgs(/*k*/ 5, e.N, solverCode, /*tolerance*/ 1e-12);
-	args.Actions.UseCache = false; // -no-cache
 	ApplyHPConfig(args, hpConfig);
 
 	ProgramResults results = RunDiffusionHHO(args);
@@ -130,7 +130,7 @@ class ConvergenceOrderHighOrderTest : public ::testing::TestWithParam<int>
 {
 };
 
-//   ./bin/fhhos4 -geo square -mesh cart -cs r -k {2|3|4|5} -n {16|32} -s fcgmg -tol 1e-12 -hp-config 2
+//   ./bin/fhhos4 -geo square -mesh cart -cs r -k {2|3|4|5} -n {16|32} -s fcgmg -tol 1e-12 -hp-config 2 -no-cache
 TEST_P(ConvergenceOrderHighOrderTest, MatchesTheoreticalOrder)
 {
 	int k = GetParam();

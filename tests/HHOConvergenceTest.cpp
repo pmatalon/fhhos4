@@ -135,6 +135,43 @@ INSTANTIATE_TEST_SUITE_P(Square, ExactnessQTest, ::testing::Combine(::testing::V
 #ifdef ENABLE_3D
 INSTANTIATE_TEST_SUITE_P(Cube, ExactnessQTest, ::testing::Combine(::testing::Values(std::string("cube")), ::testing::Bool()));
 
+// The orders in 3D, on the in-house Cartesian mesh, with the solution of -source poly: the default sine solution is not
+// resolved on the meshes of a test in 3D (L2 error 0.7 at k = 0, n = 8). Least-squares slopes on n = 4, 6, 8:
+// 1.87, 3.19, 4.18.
+//   ./bin/fhhos4 -geo cube -mesh cart -mesher inhouse -source poly -s ch -k {0|1|2} -n {4|6|8}
+class ConvergenceOrder3DTest : public ::testing::TestWithParam<int>
+{
+};
+
+TEST_P(ConvergenceOrder3DTest, MatchesTheoreticalOrder)
+{
+	int k = GetParam();
+
+	std::vector<double> h;
+	std::vector<double> errors;
+	for (int n : { 4, 6, 8 })
+	{
+		ProgramArguments args;
+		args.Problem.GeoCode = "cube";
+		args.Problem.SourceCode = "poly";
+		args.Discretization.Mesher = "inhouse";
+		args.Discretization.MeshCode = "cart";
+		args.Discretization.N = n;
+		args.Discretization.PolyDegree = k + 1;
+		args.Solver.SolverCode = "ch";
+		ProgramResults results = RunDiffusionHHO(args);
+		ASSERT_GT(results.L2Error, 0);
+		h.push_back(1.0 / n);
+		errors.push_back(results.L2Error);
+	}
+
+	double order = EstimateConvergenceOrder(h, errors);
+	double expectedOrder = (k == 0) ? 2.0 : static_cast<double>(k + 2);
+	EXPECT_NEAR(order, expectedOrder, 0.3);
+}
+
+INSTANTIATE_TEST_SUITE_P(Cube, ConvergenceOrder3DTest, ::testing::Values(0, 1, 2));
+
 //------------------------------------------- GMSH's cube -------------------------------------------//
 
 namespace
@@ -195,6 +232,6 @@ TEST(CubeMixedConditions, RefusedWithoutBoundaryParts)
 {
 	ProgramArguments args = CubeArgs("cart", "inhouse", 1, "ch");
 	args.Problem.BCCode = "m";
-	EXPECT_THROW(RunDiffusionHHO(args), fhhos4::Error);
+	EXPECT_PRED_FORMAT2(::testing::IsSubstring, "need Dirichlet and Neumann faces", ErrorMessage([&] { RunDiffusionHHO(args); }));
 }
 #endif // ENABLE_3D

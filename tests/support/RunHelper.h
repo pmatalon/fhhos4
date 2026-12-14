@@ -6,6 +6,7 @@
 #include <cmath>
 #include <ostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace fhhos4_tests
@@ -104,6 +105,23 @@ namespace fhhos4_tests
 		SequentialExecution() { Parallelism::SetNThreads(1); }
 		~SequentialExecution() { Parallelism::SetNThreads(0); } // 0: back to the automatic default
 	};
+
+	// The message of the fhhos4::Error that run() throws, empty if it throws none. A refused configuration is checked by
+	// its message, EXPECT_PRED_FORMAT2(::testing::IsSubstring, "...", ErrorMessage(...)), so that another error (a mesh
+	// file not found...) doesn't pass for it.
+	template <typename Function>
+	std::string ErrorMessage(Function run)
+	{
+		try
+		{
+			run();
+		}
+		catch (const fhhos4::Error& e)
+		{
+			return e.what();
+		}
+		return "";
+	}
 
 	// Least-squares slope of log(errors) vs. log(h): the empirical convergence order.
 	inline double EstimateConvergenceOrder(const std::vector<double>& h, const std::vector<double>& errors)

@@ -178,7 +178,7 @@ TEST_P(GalerkinProlongationDefaultsTest, ExplicitMultigridRequiresGalerkinOperat
 	args.Solver.SolverCode = "mg";
 	args.Solver.MG.ProlongationCode = GetParam();
 
-	EXPECT_EXIT(ApplyProgramArgumentDefaults(args), ::testing::ExitedWithCode(EXIT_FAILURE), "");
+	EXPECT_PRED_FORMAT2(::testing::IsSubstring, "you must also use the Galerkin operator", ErrorMessage([&] { ApplyProgramArgumentDefaults(args); }));
 }
 
 INSTANTIATE_TEST_SUITE_P(Prolongation, GalerkinProlongationDefaultsTest, ::testing::Values(4, 5));
@@ -265,9 +265,9 @@ TEST(UAMGSmootherDefaults, ChebyshevOnSymmetricMatrices)
 	hybrid.Solver.MG.PreSmoother = SmootherType::BlockGaussSeidel;
 	hybrid.Solver.MG.PostSmoother = SmootherType::L1HybridBackwardBlockGaussSeidel;
 	hybrid.Solver.Reproducibility = ReproducibilityMode::OnAnyNThreads;
-	EXPECT_EXIT(ApplyProgramArgumentDefaults(hybrid), ::testing::ExitedWithCode(EXIT_FAILURE), ""); // the message on stdout
+	EXPECT_PRED_FORMAT2(::testing::IsSubstring, "the results of the hybrid smoother 'l1hrbgs' depend on the number of threads", ErrorMessage([&] { ApplyProgramArgumentDefaults(hybrid); }));
 	hybrid.Solver.Reproducibility = ReproducibilityMode::OnFixedNThreads;
-	ApplyProgramArgumentDefaults(hybrid);
+	EXPECT_EQ(ErrorMessage([&] { ApplyProgramArgumentDefaults(hybrid); }), "");
 }
 
 // U-AMG with bases where the constant function does not have coordinate 1 (orthonormal: sqrt(|T|) on a cell, sqrt(|F|)
@@ -343,7 +343,7 @@ TEST(UAMGHarmonicExtension, OnlyChained)
 	args.Solver.SolverCode = "fcguamg";
 	args.Solver.MG.CoarseningProlongationCode = (int)UAMGProlongation::HarmonicExtensionOrInject;
 	args.Solver.MG.ProlongationCode = (int)UAMGProlongation::ReconstructSmoothedTraceOrInject;
-	EXPECT_THROW(RunDiffusionHHO(args), fhhos4::Error);
+	EXPECT_PRED_FORMAT2(::testing::IsSubstring, "(-coarsening-prolong) runs with", ErrorMessage([&] { RunDiffusionHHO(args); }));
 }
 
 #ifdef CGAL_ENABLED
@@ -359,6 +359,7 @@ namespace
 		args.Discretization.PolyMeshFaceCoarseningStgy = faceCoarsening;
 		args.Discretization.N = n;
 		args.Discretization.PolyDegree = k + 1;
+		args.Actions.UseCache = false; // -no-cache
 		return args;
 	}
 }
@@ -367,7 +368,7 @@ namespace
 // U-AMG listed such a neighbour once per shared face, and the ordering of the cells for the
 // pairwise aggregation then wrote past the end of its array (heap corruption, crash).
 // At k=1, with the default hp-coarsening (p, then h) and with the h-coarsening of the k=1 blocks (-hp-cs h).
-//   ./bin/fhhos4 -geo square -mesh poly -polymesh-fcs n -k {0|1} -n 64 -s fcguamg -smoothers bgs [-hp-cs h] -threads 1
+//   ./bin/fhhos4 -geo square -mesh poly -polymesh-fcs n -k {0|1} -n 64 -s fcguamg -smoothers bgs [-hp-cs h] -threads 1 -no-cache
 class PolygonalMeshUAMGTest : public ::testing::TestWithParam<std::tuple<int, bool>>
 {
 };
@@ -392,7 +393,7 @@ INSTANTIATE_TEST_SUITE_P(SquarePoly, PolygonalMeshUAMGTest, ::testing::Values(
 
 // HarmonicExtensionOrInject on the same meshes: an aggregate of two polygons that share several faces has several
 // removed faces, coupled to each other, whose rows are solved together (at k=1 with -hp-cs h: blocks of 2 DoFs).
-//   ./bin/fhhos4 -geo square -mesh poly -polymesh-fcs n -k {0|1} -n 64 -s fcguamg -smoothers bgs -coarsening-prolong 10 [-hp-cs h] -threads 1
+//   ./bin/fhhos4 -geo square -mesh poly -polymesh-fcs n -k {0|1} -n 64 -s fcguamg -smoothers bgs -coarsening-prolong 10 [-hp-cs h] -threads 1 -no-cache
 class PolygonalMeshHarmonicExtensionTest : public ::testing::TestWithParam<std::tuple<int, bool>>
 {
 };
@@ -419,7 +420,7 @@ INSTANTIATE_TEST_SUITE_P(SquarePoly, PolygonalMeshHarmonicExtensionTest, ::testi
 // The default coarsening strategy of the geometric multigrid on polygonal meshes was the independent
 // remeshing by GMSH (-cs m), which these meshes, built by agglomeration, don't support: the default
 // is now the agglomeration coarsening (-cs n).
-//   ./bin/fhhos4 -geo square -mesh poly -k {0|1} -n 64 -s mg -threads 1
+//   ./bin/fhhos4 -geo square -mesh poly -k {0|1} -n 64 -s mg -threads 1 -no-cache
 class PolygonalMeshMultigridDefaultsTest : public ::testing::TestWithParam<int>
 {
 };
