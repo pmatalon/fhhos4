@@ -32,7 +32,8 @@
   whose degree is the largest partial degree; with `PCoarsening::ToZero`, only the degree 0 first, or the degrees 0 and
   1 for the rotations) **with a constant first function** $\varphi_0$, of any scale, which may vary from one cell or face
   to another (e.g. L2-orthonormal bases). The setup checks it on the near null space: the interpolation of a constant
-  has one non-zero coefficient per cell and per face, the first (of its component).
+  has one non-zero coefficient per cell and per face, the first (of its component); the others zero to rounding, at
+  most $10^{-6}$ times it.
 - **The dimension and the degrees**: set `Dimension` (2 or 3), `FaceDegree` (k), `CellDegree` (l: k - 1, k or k + 1,
   refused otherwise) and `PolynomialSpace` (P or Q). The setup checks the sizes and structure of the inputs against them
   (full polynomial spaces: P^l in the cells and P^k on the faces, or Q^l and Q^k; times `VectorComponents`).

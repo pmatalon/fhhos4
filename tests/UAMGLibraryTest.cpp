@@ -2112,6 +2112,58 @@ TEST(UAMGLibrary, NearNullSpaceBeyondTheConstants)
 	EXPECT_THROW(solver().SetupSym(blocks.A_TT, blocks.A_TF, blocks.A_FF, cellFunctions.rightCols(2), faceFunctions.rightCols(2)), fhhos4::Error);
 }
 
+// The interpolation of 1 computed by the calling code: its coefficients that are zero in exact arithmetic are rounding
+// errors, of order eps |x| / h relative to the first on an element of size h at coordinates of size |x| (a few 1e-9 on a
+// sliver face of a Voronoi mesh of the unit cube). On the toy system ⊗ dense blocks (3 DoFs per cell and face), the
+// other coefficients of every block at 1e-9 and 5e-7 times its first: the iterations and the solution of the exact
+// interpolation, bit for bit (the multigrid takes the first coefficients); at 2e-6, refused (the tolerance is 1e-6).
+TEST(UAMGLibrary, NearNullSpaceRoundingErrors)
+{
+	HybridSystem system(32);
+	Blocks blocks = DenseBlocks(system, 3, 3);
+	Eigen::MatrixXd cells = Constants(system.CellInterpOfOne, blocks.A_TT.rows());
+	Eigen::MatrixXd faces = Constants(system.FaceInterpOfOne, blocks.A_TF.cols());
+	auto rounded = [](Eigen::MatrixXd N, double relative) // the other coefficients of each block at +-relative times the first
+	{
+		for (Eigen::Index b = 0; b < N.rows(); b += 3)
+		{
+			N(b + 1, 0) = relative * N(b, 0);
+			N(b + 2, 0) = -relative * N(b, 0);
+		}
+		return N;
+	};
+	auto solve = [&](const Eigen::MatrixXd& cellNearNullSpace, const Eigen::MatrixXd& faceNearNullSpace, Eigen::VectorXd& x_F)
+	{
+		fhhos4::Solver uamg = ToySolver();
+		uamg.FaceDegree = 2;
+		uamg.CellDegree = 1;
+		uamg.SetupSym(blocks.A_TT, blocks.A_TF, blocks.A_FF, cellNearNullSpace, faceNearNullSpace);
+		Eigen::VectorXd b_T = Eigen::VectorXd::Ones(blocks.A_TT.rows());
+		Eigen::VectorXd b_F = Eigen::VectorXd::Zero(blocks.A_FF.rows());
+		Eigen::VectorXd x_T(blocks.A_TT.rows());
+		x_F = Eigen::VectorXd::Zero(blocks.A_FF.rows());
+		fhhos4::Result result = uamg.Solve(b_T, b_F, x_T, x_F);
+		EXPECT_TRUE(result.Converged);
+		return result.Iterations;
+	};
+	Eigen::VectorXd exact, x_F;
+	int iterations = solve(cells, faces, exact);
+	for (double relative : { 1e-9, 5e-7 })
+	{
+		EXPECT_EQ(solve(rounded(cells, relative), rounded(faces, relative), x_F), iterations) << relative;
+		EXPECT_TRUE(x_F == exact) << relative;
+	}
+	try
+	{
+		solve(rounded(cells, 2e-6), faces, x_F);
+		ADD_FAILURE() << "errors of 2e-6 accepted";
+	}
+	catch (const fhhos4::Error& e)
+	{
+		EXPECT_NE(std::string(e.what()).find("is not the interpolation of the constants"), std::string::npos) << e.what();
+	}
+}
+
 // SingularMatrix with more near null space functions than the components (pure traction elasticity: the kernel is the
 // rigid body modes). The pure Neumann toy system ⊗ dense blocks (DenseBlocks(): 2 components at degree 1, 6 DoFs per
 // cell and 4 per face) has the kernel of the vectors v on every face (C_TT^{-1} C_TF v on every cell), v in R^4; a term

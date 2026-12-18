@@ -3313,3 +3313,34 @@ reductions per application.
 Ratios: the time of one cycle over that of FCG(1) (below 1: one cycle faster). One cycle stays the default. The
 options `-pc_fhhos4_krylov` and `-pc_fhhos4_rtol` removed since, `-pc_fhhos4_max_it` renamed `-pc_fhhos4_cycles`:
 the Krylov method is PETSc's.
+
+### QuickPEM++
+
+Through `--solver fhhos4` in its diffusion schemes (2026-12-18; `docs/clients.md`; the integration and the benchmark
+scripts outside the repository): the library at 9183c250 with the near-null-space tolerance 1e-6, its defaults (FCG +
+K-cycle, 1e-8), against QuickPEM's solvers on its condensed system (the same unknowns), HArDCore3D's meshes, k = l,
+8 threads (PaStiX's too), on mains power, each run under 5 GB. Ratios: fhhos4's time over that of PaStiX 6.4's
+Cholesky, the fastest direct solver in nearly every case (below 1: fhhos4 faster). Setup + solve (QuickPEM's timer,
+10 ms resolution; fhhos4's includes the client's interpolation of the constant, 13-28% of it, measured), on the
+largest mesh of each case, best of 2 runs:
+
+| scheme, cells | unknowns | fhhos4's iterations | setup + solve | solve alone |
+|---|---|---|---|---|
+| `hho-laplace`, hexahedra (48^3 k=0, 32^3 k=1, 16^3 k=2-3) | 77k-336k | 14 / 9 / 13 / 10 | x0.12-0.23 | x0.68-0.98 at k=0-1, x2.4-2.5 at k=2-3 |
+| prisms (gdual 40/30/20/15) | 173k-356k | 23-30 | x0.14-0.22 | x1.6-5.4 |
+| Voronoi (voro-16/16/12/8) | 36k-108k | 12-14 | x0.11-0.17 | x1.1-3.7 |
+| distorted hexahedra (Random-Hexahedra) | 28k-286k | 27-40 | x0.28-0.54 | x2.0-7.5 |
+| tetrahedra (Tetgen-Cube-0 cube.6) | 6k-61k | 28-38 | x0.28-0.48 (6k: 1.0) | x3.4-7.4 |
+| tetrahedra (Voro-Tets-1 voro.6, voro.4 at k=3) | 25k-151k | 72-175 | x0.38-0.59 | x7.7-34 |
+| hexahedra and Voronoi, 1 thread | 77k-301k | 9-15 | x0.09-0.25 | x1.4-3.0 |
+| `hho-diffusion` (constant anisotropic tensor), hexahedra, Voronoi | 30k-301k | 18-36 | x0.16-0.40 | x2.0-7.4 |
+| `hho-diffusion`, prisms (gdual 20) | 37k-221k | 48-67 | x0.29-0.43 | x3.3-9.3 |
+| `hho-variable-diffusion` | 28k-289k | 9-28 | x0.11-0.29 | x0.88-4.2 |
+
+The iterations grow with refinement on Voro-Tets-1 only: k=0 45, 82, 118 (voro.2, .4, .6), k=1 73, 77, 118, k=2 94,
+86, 175. On the linear solution (`-s 1`: the right-hand side from the boundary conditions alone), the iterations of
+the 24 meshes of `hho-laplace` stay within -6 and +3. Within 5 GB, only fhhos4 solves 6 cases, e.g. prisms gdual 35 at
+k=1 (575k unknowns, 24 iterations, 2.45 s) or voro-16 at k=2 (217k, 14 iterations, 1.83 s). The other solvers: SuperLU
+and Eigen's SparseLU take 1-3 minutes at 50k-120k unknowns; UMFPACK (Eigen's 32-bit interface) fails from 68k-300k;
+Eigen's BiCGSTAB with ILUT (Eigen's defaults, stopped at 1e-8) x0.003-0.17, its ILUT setup being nearly a complete
+sequential LU (136 s at 301k unknowns).

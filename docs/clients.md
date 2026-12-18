@@ -8,7 +8,8 @@ from their sources or documentation unless marked "unchecked".
 | Code | Status | Who assembles, in what format | What it gives | MPI | How it reaches the library |
 |---|---|---|---|---|---|
 | The program | in the repository (`-s libuamg`) | itself, Eigen CSR (triplets) | blocks | yes (GMSH parts) | `SetupSym()`/`SetupNonSym()`; on several processes `DistributedHybridSystem` copies into the library's layout (no copy planned) |
-| HArDCore3D | test code only (fork, branch `fhhos4`): no more pull requests upstream, the code is to be replaced | itself, Eigen row-major | blocks | no | `SetupSym()` (diffusion), `SetupNonSym()` (diffusion-advection-reaction) |
+| HArDCore3D | test code only (fork, branch `fhhos4`): no more pull requests upstream, replaced by QuickPEM++ | itself, Eigen row-major | blocks | no | `SetupSym()` (diffusion), `SetupNonSym()` (diffusion-advection-reaction) |
+| QuickPEM++ | client: a local branch `fhhos4` of its clone (`hho-laplace`, `hho-diffusion`, `hho-variable-diffusion`), not proposed upstream | itself, Eigen column-major (triplets per thread) | blocks (`assembleBlocks()`, added beside its condensed assembly) | no | `SetupSym()` on the `TransposedView()` of its blocks |
 | Disk++ | client (fork: branch `fhhos4`, the upstream PR; `fhhos4-dev`, with the elasticity test options) | itself, Eigen row-major | blocks | no | `SetupSym()`, `VectorComponents` (vector Laplacian), the rigid body modes (linear elasticity) |
 | NGSolve | client (the adapter, Python) | itself (`ngla`), CSR; partial rows on several processes | monolithic matrix (product space) | optional | `ExtractBlocksSym()`/`NonSym()`, `SplitVector()`/`JoinVector()`; on several processes the adapter sums the shared rows itself |
 | PETSc users | the preconditioner (`library/petsc`) | PETSc (`MatSetValues`, `MatAssemblyEnd`) | MATNEST of AIJ blocks, or monolithic AIJ + index sets | yes (or one process) | `-pc_type fhhos4` (`ENABLE_PETSC_PC`: `MergeOffDiag()` from `MatMPIAIJGetSeqAIJ()`); for a monolithic matrix, `PCFHHOS4SetIS()`: `MatCreateSubMatrix()` then the merge |
@@ -24,11 +25,25 @@ On several processes it recomputes a layer of ghost cells, then copies its block
 (`SolveDistributed()`); planned (ADR-0011, `.scratch/mpi/issues/12-petsc-binding.md`): its own cells only, its own
 cells and faces first in its local numbering, the blocks given as their first rows (no copy).
 
-**HArDCore3D.** A test code only: its authors will drop it for a successor in preparation, where fhhos4 is to be
-integrated once its sources are available. Upstream keeps the integration on 1.5's interface (one coefficient of the
+**HArDCore3D.** A test code only: its authors replace it by QuickPEM++. Upstream keeps the integration on 1.5's interface (one coefficient of the
 interpolation of 1 per cell and per face: stops with an error from 1.6 at k >= 1); the fork's branch `fhhos4` has
 1.6's. Assembles the four blocks and the right-hand sides in its own loops, the columns of the Dirichlet faces
 apart (moved to the right-hand sides). L2-orthonormal bases: the interpolations of 1 are not ones.
+
+**QuickPEM++** (https://quickpem.org/, by HArDCore3D's authors; its 3D repository, cloned 2026-12-17). Schemes written
+in a DSL over a product of discrete spaces; `globalSystemClass` numbers the DoFs by vertices, edges, faces, then cells,
+condenses the families it is told (`staticCondensation()`) and eliminates the essential boundary DoFs. Its own
+assembly (`assembleSystem()`) condenses cell by cell, so the integration adds `assembleBlocks()`: the same local
+systems (`_local_system()`, shared), cut into $A_{TT}$, $A_{FT}$, $A_{FF}$, $b_T$, $b_F$, the columns of the Dirichlet
+faces moved to the right-hand sides; $A_{TF}$ not assembled (symmetric matrices). Its blocks are column-major Eigen
+matrices: `TransposedView()` gives the library their transposes in its row-major format ($A_{FT}^T = A_{TF}$), without
+a copy. Bases: orthonormalized monomials, hierarchical, the first constant; the near null space is QuickPEM's own
+`l2Interpolate()` of 1, whose rounding grows as eps |x| / h (2e-9 relative on a sliver face of its Voronoi mesh
+`voro-8`), within `NearNullSpaceTolerance`. It compiles with `EIGEN_INITIALIZE_MATRICES_BY_NAN`: the initial guess
+$x_F$ must be set. Scalar problems only so far (`VectorComponents = 1`); its other schemes (Stokes, DDR) untried. Its
+own solvers: Eigen's LU and BiCGSTAB (ILUT), SuperLU, UMFPACK, PaStiX (32-bit indices assumed: conda-forge's are
+64-bit), Pardiso (MKL); one process (MPI only inside PaStiX). Its memory, about 21, 53, 167 and 451 KB per hexahedron
+at k = 0, 1, 2, 3 (local operators stored), bounds the problem sizes before the solvers do.
 
 **Disk++.** `assemble_uncondensed()` beside its condensed assembly (`poisson_solver`, `vector_laplacian`,
 `linear_elasticity`). Hierarchical monomials, phi_0 = 1. Its condensed matrix is symmetric only to rounding.
@@ -152,7 +167,8 @@ order (`PCFHHOS4SetIS()`, composed by petsc4py). One process, or several with a 
 
 ## What it means for the library
 
-- Blocks assembled by the client (the program, HArDCore3D, Disk++): the setups alone, no helper.
+- Blocks assembled by the client (the program, HArDCore3D, Disk++, QuickPEM++): the setups alone, no helper;
+  column-major blocks through `TransposedView()` (QuickPEM++).
 - A monolithic matrix is common (NGSolve, Code_Aster, PETSc's AIJ, DOLFINx's monolithic assembly): `ExtractBlocks*()`
   on one process; on several processes, through PETSc (`MatCreateSubMatrix()`) or, for a client without PETSc, a
   distributed `ExtractBlocks*()` (not planned).

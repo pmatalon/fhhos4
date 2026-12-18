@@ -362,10 +362,17 @@ namespace fhhos4
 				Utils::FatalError("fhhos4::Solver: cellNearNullSpace or faceNearNullSpace has a coefficient that is not finite.");
 		}
 
+		// The rounding errors accepted in the near null space given, relative to each block: the calling code's interpolation
+		// on an element of size h at coordinates of size |x| has errors of the order of eps |x| / h (a few 1e-9 on a sliver
+		// face of a Voronoi mesh): elements down to about 1e-9 |x| pass. Wrong inputs (bases not hierarchical, block sizes)
+		// give errors of order 1.
+		constexpr double NearNullSpaceTolerance = 1e-6;
+
 		// True if the columns of N are the constants of each component, in their order, on hierarchical bases whose first
 		// function is constant: the column c has one non-zero coefficient per block, that of the DoF c (the constant of
-		// the scalar basis times e_c), the same as in the first column up to the scale of the column. interpOfOne: then the
-		// interpolation of 1 on the scalar basis of each block, what the multigrid takes (the first column).
+		// the scalar basis times e_c), the same as in the first column up to the scale of the column (both to
+		// NearNullSpaceTolerance). interpOfOne: then the interpolation of 1 on the scalar basis of each block, what the
+		// multigrid takes (the first column).
 		bool ConstantsOnly(const NearNullSpace& N, int blockSize, int components, Vector& interpOfOne)
 		{
 			if (N.cols() != components)
@@ -381,9 +388,9 @@ namespace fhhos4
 				for (int c = 0; c < components; ++c)
 				{
 					double constant = N(b * blockSize + c, c);
-					ok = ok && constant != 0 && abs(constant * N(0, 0) - first * N(c, c)) <= 1e-8 * abs(first * N(c, c));
+					ok = ok && constant != 0 && abs(constant * N(0, 0) - first * N(c, c)) <= NearNullSpaceTolerance * abs(first * N(c, c));
 					for (int i = 0; i < blockSize; ++i)
-						ok = ok && (i == c || abs(N(b * blockSize + i, c)) <= 1e-10 * abs(constant));
+						ok = ok && (i == c || abs(N(b * blockSize + i, c)) <= NearNullSpaceTolerance * abs(constant));
 				}
 			}
 			return ok;
@@ -392,7 +399,7 @@ namespace fhhos4
 		// The near null space functions (more than the constants of the components, e.g. the rigid body modes) on the
 		// DoFs of degree <= 1 of each block (cells or faces), its first lowSize ones: what the multigrid takes
 		// (UncondensedAMG::CellNearNullSpace), lowSize rows per block. Checked: on each block, independent functions of
-		// degree <= 1 (their coefficients on its other DoFs zero, to 1e-8 relative).
+		// degree <= 1 (their coefficients on its other DoFs zero, to NearNullSpaceTolerance relative).
 		DenseMatrix LowDegreeFunctions(const NearNullSpace& N, int blockSize, int lowSize, const string& entity)
 		{
 			Eigen::Index nBlocks = N.rows() / blockSize;
@@ -407,7 +414,7 @@ namespace fhhos4
 				auto low = functions.middleRows(b * lowSize, lowSize);
 				low = N.block(b * blockSize, 0, lowSize, m);
 				double scale = low.cwiseAbs().maxCoeff();
-				bool ok = scale > 0 && (blockSize == lowSize || N.block(b * blockSize + lowSize, 0, blockSize - lowSize, m).cwiseAbs().maxCoeff() <= 1e-8 * scale);
+				bool ok = scale > 0 && (blockSize == lowSize || N.block(b * blockSize + lowSize, 0, blockSize - lowSize, m).cwiseAbs().maxCoeff() <= NearNullSpaceTolerance * scale);
 				if (!ok || Eigen::ColPivHouseholderQR<DenseMatrix>(low).rank() != m)
 				{
 					#pragma omp critical
@@ -566,7 +573,7 @@ namespace fhhos4
 				bool cellConstants = ConstantsOnly(cells, CellBlockSize, s.VectorComponents, cellInterpOfOne);
 				constants = ConstantsOnly(faces, FaceBlockSize, s.VectorComponents, faceInterpOfOne) && cellConstants;
 				if (!constants && cells.cols() == s.VectorComponents)
-					Utils::FatalError("fhhos4::Solver: cellNearNullSpace or faceNearNullSpace is not the interpolation of the constants on hierarchical bases whose first function is constant, with " + to_string(CellBlockSize) + " DoFs per cell and " + to_string(FaceBlockSize) + " per face: " + (s.VectorComponents == 1 ? "the interpolation of the function 1 has one non-zero coefficient per cell and per face, the first" : "the column c is the interpolation of the constant of the component c, which has one non-zero coefficient per cell and per face, that of its DoF c") + " (the others at most 1e-10 times it). Wrong bases (see PCoarsening, ReorderByDegree()), block sizes (Dimension, the degrees, PolynomialSpace, VectorComponents), or the former input, one coefficient per cell and per face?");
+					Utils::FatalError("fhhos4::Solver: cellNearNullSpace or faceNearNullSpace is not the interpolation of the constants on hierarchical bases whose first function is constant, with " + to_string(CellBlockSize) + " DoFs per cell and " + to_string(FaceBlockSize) + " per face: " + (s.VectorComponents == 1 ? "the interpolation of the function 1 has one non-zero coefficient per cell and per face, the first" : "the column c is the interpolation of the constant of the component c, which has one non-zero coefficient per cell and per face, that of its DoF c") + " (the others at most " + to_string(NearNullSpaceTolerance) + " times it). Wrong bases (see PCoarsening, ReorderByDegree()), block sizes (Dimension, the degrees, PolynomialSpace, VectorComponents), or the former input, one coefficient per cell and per face?");
 			});
 			return !constants;
 		}
