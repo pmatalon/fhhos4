@@ -53,13 +53,20 @@ public:
 	Vector InnerProdWithBasis(DomFunction func) override
 	{
 		Vector innerProds = Vector::Zero(Dimension());
+		// On the Cartesian cells, the Gauss rule exact for the degree 2k+2 (k+2 points per direction) instead of the shape's
+		// 20 points per direction (ADR-0025). The degree k of the global cell basis: a basis orthogonalized on a Cartesian cell
+		// (OrthogonalBasisOnCstJacShape) doesn't give its own.
+		int cartesianQuadratureDegree = 2 * HHO->CellBasis->GetDegree() + 2;
 		#pragma omp parallel for
 		for (Element<Dim>* e : *_elements)
 		{
 			Diff_HHOElement<Dim>* elem = HHOElement(e);
 			BigNumber i = e->Number * HHO->nCellUnknowns;
 
-			innerProds.segment(i, HHO->nCellUnknowns) = HHOElement(e)->InnerProductWithBasis(elem->CellBasis, func);
+			if (dynamic_cast<CartesianShape<Dim, Dim>*>(e->Shape()))
+				innerProds.segment(i, HHO->nCellUnknowns) = e->Shape()->InnerProductWithBasis(elem->CellBasis, func, cartesianQuadratureDegree);
+			else
+				innerProds.segment(i, HHO->nCellUnknowns) = HHOElement(e)->InnerProductWithBasis(elem->CellBasis, func);
 		}
 		return innerProds;
 	}

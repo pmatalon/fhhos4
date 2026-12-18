@@ -326,7 +326,8 @@ public:
 		return GeometricShape<Dim>::ComputeIntegral(basis);
 	}
 
-	Vector InnerProductWithBasis(FunctionalBasis<Dim>* basis, DomFunction f) const
+	// With the shape's rule for a non-polynomial f, or, given a degree, the rule exact for polynomials of that degree
+	Vector InnerProductWithBasis(FunctionalBasis<Dim>* basis, DomFunction f, int polynomialDegree = -1) const
 	{
 		Vector innerProducts(basis->Size());
 		for (BasisFunction<Dim>* phi : basis->LocalFunctions())
@@ -335,7 +336,7 @@ public:
 				DomPoint domainPoint = this->ConvertToDomain(refElementPoint);
 				return f(domainPoint) * phi->Eval(refElementPoint);
 			};
-			innerProducts(phi->LocalNumber) = Integral(functionToIntegrate);
+			innerProducts(phi->LocalNumber) = polynomialDegree < 0 ? Integral(functionToIntegrate) : Integral(functionToIntegrate, polynomialDegree);
 		}
 		return innerProducts;
 	}

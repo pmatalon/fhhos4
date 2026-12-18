@@ -1545,6 +1545,24 @@ copy of the old binary, e.g. `cp bin/fhhos4 /tmp/fhhos4_before`, to compare with
   of `linear_elasticity` set as `vector_laplacian`'s (1 on the first function of each component) instead of projected,
   the same L2 errors, the same iterations within 1 (triangles n=128 k=1 36, tetrahedra n=8 k=1 35 -> 34, k=2 40).
 
+- **The source term on Cartesian cells with k+2 points per direction** (2026-12-18, the user's decision, ADR-0025;
+  Current profile, "The assembly"): the Gauss rule exact for degree 2k+2 instead of 20 points per direction (8000 per
+  cell in 3D). A change of the right-hand side at the level of the quadrature error. Measured on 2026-12-17 with an
+  environment variable choosing the degree (`9183c250` + an experimental patch, not kept), checked 2026-12-18 on the
+  change (370 tests; `solutions.sh`: 18 DIFF, all on Cartesian meshes, no ITERATIONS-DIFF, the 58 other runs OK):
+  - Assembly, sequential, best of 2, 20 points -> 2k+2: Cube n=16 k=1 7.83 -> 0.94 s (8.3x), k=2 25.09 -> 6.44 s
+    (3.9x); Square n=64 k=1 0.34 -> 0.17 s (2.1x), k=2 0.90 -> 0.55 s (1.6x). The source term is then negligible:
+    2k gives the same times.
+  - L2 errors (direct solver, sine): within 0.01% at k >= 1 from n=8; at k=0 -0.55% (2D n=8) to -0.005% (n=64), 3D
+    n=4 -11% (the sine not resolved). With the papers' `mg`, the 3 printed digits unchanged everywhere. Convergence
+    orders unchanged (2D n=8..64: k=0 1.83, 1.96, 1.99; k=1 3.08, 3.22, 3.12; k=2 4.02, 4.02, 4.01; k=3 5.14,
+    5.05, 5.01; 3D n=8 -> 16: k=0 1.74, k=1 2.93, k=2 4.03).
+  - Iterations: the 369 tests pass; the 2020 paper's Cartesian runs (2D V(1,1) and V(0,3), k=0..3, n=32..256; 3D V(1,1)
+    k=0,1 n=16, k=2,3 n=8,16) and the heterogeneous ones (square4quadrants 1e8, n=64, k=0..3): the 42 counts the same.
+  - Rejected, 2k (k+1 points, the degree of the cell mass matrix): the midpoint rule at k=0, L2 error +23% (2D) to +38%
+    (3D n=16) at every h; at k=1 -0.5..+0.6%, the 3 printed digits change; `FullNeumannTest` cart k=0 fails (its L2
+    error at n=32, within 1%). The iteration counts of the tests unchanged.
+
 ## Distributed memory (MPI)
 
 U-AMG on several processes (`ENABLE_MPI`, see CLAUDE.md "MPI"). Measure with `scripts/perf/scaling_mpi.sh` (from
@@ -2238,6 +2256,13 @@ logs, sequential / 16 threads): Cube-tet k=2 n=16 178 / 38 s (setup 3.7 / 1.8 s)
   `PhysicalShape::InnerProductWithBasis` evaluates f again for each basis function; tetrahedra use Keast's default
   rule (degree 8). Fewer points change the right-hand side at the level of the quadrature error (opt-in, or a
   decision); evaluating f once per point for all the basis functions is bit-identical (10x fewer evaluations at k=2).
+- Still so on 2026-12-14 (`9183c250`, callgrind, Cube-cart inhouse n=8, 1 thread; assembly 1.08 s at k=1, 3.18 s at
+  k=2, plugged in, best of 2): the right-hand side (`HHOCellSpace::InnerProdWithBasis`) 87% of the assembly's
+  instructions at k=1, 73% at k=2; the local matrices (`AssembleLocalMatrices()`) 11% / 26%; the L2 error after the
+  solve (same quadrature, not in "Assembly time") costs as much as the assembly at k=1 (7.3 / 8.2 G instructions),
+  half of it at k=2 (11.2 / 24.7 G); the sine 42% of the whole run at k=1. Since 2026-12-18 the source term takes k+2
+  points per direction (Done): negligible; the L2 error keeps the 20 points. See Next ideas, "The assembly on
+  Cartesian meshes".
 - Basis ids (2026-10-07: the matrices stored by the reference shapes are keyed by `FunctionalBasis::Id`, an atomic
   counter, instead of the address of the basis): assembly, setup and solve times unchanged on Cube-tet k=0 n=32,
   k=2 n=16, Cube-cart k=2 n=24 and the cases of `timing.sh` (Cube-tet k=2 n=16, 16 threads, interleaved runs:
@@ -2378,6 +2403,17 @@ fewer bytes read, not more parallelism.
   matrix. A symbolic pass (the sizes of the rows) would write the matrix once, at the cost of a second pass over the
   products' rows: to measure. The chunks are padded against false sharing since 2026-12-09 (Distributed memory): its
   3.0x not measured again.
+
+- **The assembly on Cartesian meshes** (the program only; Current profile, "The assembly", 2026-12-14) — estimated.
+  The source term's quadrature is done (Done, 2026-12-18); what remains: (1) The local matrices (`A`, `P`, the
+  factorization of the cell block) computed once per diffusion tensor (`K.Id`) on a reference cell, its faces in a
+  geometric order, then copied with their face blocks permuted per cell: a cell's local face order is the mesher's
+  creation order (`Element::AddFace()`, the boundary faces first). Only where all the cells are equal (inhouse
+  `cart`); not GMSH's Cartesian meshes (face orientations), nor polygonal or agglomerated cells. They are most of
+  the assembly since 2026-12-18 (3D k=2: most of its 6.4 s). (2) The L2 error after the solve (20 points per
+  direction; as costly as the assembly before 2026-12-18 at k=1), bit-identical: per cell, f evaluated once per
+  quadrature point, the basis functions tabulated once on the reference points (`ReferenceCartesianShape`, keyed by
+  basis id like its mass matrices), each integral summed in the same order.
 
 0. **Faster transfers by the prolongations of the passes at degree 0** — estimated, medium effort. Since 2026-10-22 the
    levels with blocks keep the prolongations of their passes (see "Transfers by the prolongations of the passes" in
