@@ -2153,15 +2153,7 @@ TEST(UAMGLibrary, NearNullSpaceRoundingErrors)
 		EXPECT_EQ(solve(rounded(cells, relative), rounded(faces, relative), x_F), iterations) << relative;
 		EXPECT_TRUE(x_F == exact) << relative;
 	}
-	try
-	{
-		solve(rounded(cells, 2e-6), faces, x_F);
-		ADD_FAILURE() << "errors of 2e-6 accepted";
-	}
-	catch (const fhhos4::Error& e)
-	{
-		EXPECT_NE(std::string(e.what()).find("is not the interpolation of the constants"), std::string::npos) << e.what();
-	}
+	EXPECT_EQ(ErrorMessage([&] { solve(rounded(cells, 2e-6), faces, x_F); }), "fhhos4::Solver: the given cellNearNullSpace seems not to be the interpolation of 1 on bases whose first function is constant: the first coefficient of each cell must be non-zero, the others at most 1e-06 times that coefficient.");
 }
 
 // SingularMatrix with more near null space functions than the components (pure traction elasticity: the kernel is the

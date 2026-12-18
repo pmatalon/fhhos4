@@ -573,7 +573,13 @@ namespace fhhos4
 				bool cellConstants = ConstantsOnly(cells, CellBlockSize, s.VectorComponents, cellInterpOfOne);
 				constants = ConstantsOnly(faces, FaceBlockSize, s.VectorComponents, faceInterpOfOne) && cellConstants;
 				if (!constants && cells.cols() == s.VectorComponents)
-					Utils::FatalError("fhhos4::Solver: cellNearNullSpace or faceNearNullSpace is not the interpolation of the constants on hierarchical bases whose first function is constant, with " + to_string(CellBlockSize) + " DoFs per cell and " + to_string(FaceBlockSize) + " per face: " + (s.VectorComponents == 1 ? "the interpolation of the function 1 has one non-zero coefficient per cell and per face, the first" : "the column c is the interpolation of the constant of the component c, which has one non-zero coefficient per cell and per face, that of its DoF c") + " (the others at most " + to_string(NearNullSpaceTolerance) + " times it). Wrong bases (see PCoarsening, ReorderByDegree()), block sizes (Dimension, the degrees, PolynomialSpace, VectorComponents), or the former input, one coefficient per cell and per face?");
+				{
+					string entity = cellConstants ? "face" : "cell";
+					ostringstream tolerance;
+					tolerance << NearNullSpaceTolerance;
+					bool scalar = s.VectorComponents == 1;
+					Utils::FatalError("fhhos4::Solver: the given " + entity + "NearNullSpace seems not to be the interpolation of " + (scalar ? "1" : "the constants of the " + to_string(s.VectorComponents) + " components") + " on bases whose first function is constant: " + (scalar ? "the first coefficient" : "in the column c, the coefficient c") + " of each " + entity + " must be non-zero, the others at most " + tolerance.str() + " times that coefficient.");
+				}
 			});
 			return !constants;
 		}
