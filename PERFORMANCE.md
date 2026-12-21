@@ -3380,3 +3380,45 @@ k=1 (575k unknowns, 24 iterations, 2.45 s) or voro-16 at k=2 (217k, 14 iteration
 and Eigen's SparseLU take 1-3 minutes at 50k-120k unknowns; UMFPACK (Eigen's 32-bit interface) fails from 68k-300k;
 Eigen's BiCGSTAB with ILUT (Eigen's defaults, stopped at 1e-8) x0.003-0.17, its ILUT setup being nearly a complete
 sequential LU (136 s at 301k unknowns).
+
+The integration through QuickPEM's uncondensed assembly (2026-12-18, the same day: its monolithic matrix,
+`ExtractBlocksSym()`, `SplitVector()`/`JoinVector()`) against the blocks assembled beside its condensed assembly (the
+runs above), both with QuickPEM's parallel assembly by reference (patch 7), `hho-laplace`, 8 threads, 1 run each: the
+same iterations and errors, the library's setup and solve unchanged. Ratios: the uncondensed assembly's time (or
+memory) over the blocks' (above 1: slower, or more memory):
+
+| mesh, k | assembly | setup + solve (QuickPEM's timer: with the extraction) | max resident memory |
+|---|---|---|---|
+| hexahedra 32^3, k=1 | 6.0 s, 7.2 s (x1.20) | 0.68 s, 0.87 s (x1.28) | 1621 MB, 1896 MB (x1.17) |
+| hexahedra 16^3, k=3 | 5.6 s, 7.3 s (x1.30) | 0.69 s, 1.02 s (x1.48) | 1863 MB, 2429 MB (x1.30) |
+
+The final integration (2026-12-19: fhhos4 a `LinearSolver` solver on QuickPEM's uncondensed assembly; the library at
+ee6b07b0) against PaStiX 6.4's Cholesky and MKL 2026.2's Pardiso (`PardisoLU`, the only Pardiso of QuickPEM: Eigen's
+LU wrapper), 8 threads (Pardiso's set by `MKL_NUM_THREADS`, a benchmark patch: QuickPEM gives it all the logical
+cores), the solvers interleaved case by case, best of 2, on mains power. Pardiso needs a build with MKL, in another env
+(conda-forge's `mkl` replaces the OpenMP runtime with LLVM's), where PaStiX was rerun: its BLAS calls then go to MKL,
+run on one thread like OpenBLAS (with MKL's default threads inside PaStiX's: 15 s instead of 0.3 s on voro-8, k=1).
+Ratios: fhhos4's time over PaStiX's (main env), then over Pardiso's (below 1: fhhos4 faster); assembly: QuickPEM's
+uncondensed over its condensed one; Pardiso's setup + solve over PaStiX's in the same build; the peak memory of
+fhhos4's process over PaStiX's:
+
+| case | unknowns | fhhos4's iterations | setup + solve | assembly + setup + solve | assembly | Pardiso / PaStiX | memory |
+|---|---|---|---|---|---|---|---|
+| hexahedra 48^3, k=0 | 336k | 14 | x0.13, x0.13 | x0.53, x0.50 | x0.85 | x1.27 | x0.82 |
+| hexahedra 32^3, k=1 | 301k | 9 | x0.14, x0.09 | x0.65, x0.53 | x1.07 | x1.49 | x0.93 |
+| hexahedra 16^3, k=3 | 128k | 10 | x0.24, x0.17 | x0.82, x0.73 | x1.21 | x1.17 | x1.43 |
+| prisms gdual 30, k=1 | 356k | 24 | x0.17, Pardiso OOM | x0.57 | x1.10 | OOM | x0.79 |
+| prisms gdual 20, k=2 | 221k | 28 | x0.24, x0.11 | x0.70, x0.46 | x1.16 | x1.81 | x1.08 |
+| Voronoi voro-16, k=1 | 108k | 12 | x0.13, x0.06 | x0.50, x0.32 | x1.01 | x1.60 | x0.71 |
+| Voronoi voro-8, k=3 | 50k | 13 | x0.22, x0.13 | x0.67, x0.52 | x1.09 | x1.40 | x0.99 |
+| distorted hexahedra gcube.4, k=0 | 286k | 39 | x0.30, x0.35 | x0.83, x0.86 | x1.08 | x1.09 | x0.97 |
+| distorted hexahedra gcube.3, k=2 | 210k | 40 | x0.49, x0.36 | x0.90, x0.81 | x1.09 | x1.18 | x1.28 |
+| tetrahedra cube.6, k=2 | 37k | 38 | x0.50, x0.57 | x0.89, x0.92 | x1.03 | x0.93 | x1.36 |
+| tetrahedra Voro-Tets-1 voro.6, k=1 | 76k | 118 | x0.57, x0.31 | x0.78, x0.53 | x1.09 | x1.44 | x0.69 |
+| `hho-diffusion`, hexahedra 32^3, k=1 | 301k | 25 | x0.23, x0.14 | x0.66, x0.50 | x1.04 | x1.51 | x0.94 |
+| `hho-variable-diffusion`, voro-16, k=1 | 105k | 16 | x0.13, x0.07 | x0.57, x0.36 | x1.11 | x1.59 | x0.72 |
+
+The errors of all the runs of a case agree to 3.4e-6 (relative). fhhos4's setup + solve is x1.04-1.32 that of the
+blocks' integration (12-18, the 7 cases of both). Pardiso's process takes 1.2-1.8 times PaStiX's memory (an LU against
+a Cholesky) and exceeds 5 GB on prisms gdual 30, k=1. PaStiX in the MKL build: x0.78-1.28 its time in the main env
+(MKL's BLAS against OpenBLAS).
