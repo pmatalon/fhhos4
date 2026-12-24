@@ -3490,3 +3490,72 @@ The errors of all the runs of a case agree to 3.4e-6 (relative). fhhos4's setup 
 blocks' integration (12-18, the 7 cases of both). Pardiso's process takes 1.2-1.8 times PaStiX's memory (an LU against
 a Cholesky) and exceeds 5 GB on prisms gdual 30, k=1. PaStiX in the MKL build: x0.78-1.28 its time in the main env
 (MKL's BLAS against OpenBLAS).
+
+The split of the matrix (2026-12-22, the same builds): QuickPEM numbers the unknowns of the faces first, then those of
+the cells (each face's and cell's together, in the order of its basis), so `LinearSolver` can split its matrix by the
+number of cell unknowns: Eigen's blocks copied (`topLeftCorner()`, `topRightCorner()`, `bottomRightCorner()`; the upper
+triangular parts of $A_{FF}$ and $A_{TT}$; sequential) and the vectors by `head()`/`tail()`, instead of the lists of
+the unknowns of each cell and face, `ExtractBlocksSym()` (parallel) and `SplitVector()`/`JoinVector()`. The 13 cases
+above, 8 threads, the two interleaved case by case, best of 2. The extraction: QuickPEM's setup timer minus the
+library's (the blocks and the split of the near null space). Ratios: Eigen's blocks over the lists (below 1: Eigen's
+faster):
+
+| case | extraction, lists | Eigen's blocks |
+|---|---|---|
+| hexahedra 48^3, k=0 | 0.041 s | x0.48 |
+| hexahedra 32^3, k=1 | 0.136 s | x0.72 |
+| hexahedra 16^3, k=3 | 0.238 s | x0.80 |
+| prisms gdual 30, k=1 | 0.195 s | x0.67 |
+| prisms gdual 20, k=2 | 0.292 s | x0.85 |
+| Voronoi voro-16, k=1 | 0.107 s | x0.70 |
+| Voronoi voro-8, k=3 | 0.161 s | x0.78 |
+| distorted hexahedra gcube.4, k=0 | 0.038 s | x0.53 |
+| distorted hexahedra gcube.3, k=2 | 0.217 s | x1.01 |
+| tetrahedra cube.6, k=2 | 0.015 s | x0.94 |
+| tetrahedra Voro-Tets-1 voro.6, k=1 | 0.065 s | x0.40 |
+| `hho-diffusion`, hexahedra 32^3, k=1 | 0.146 s | x0.71 |
+| `hho-variable-diffusion`, voro-16, k=1 | 0.110 s | x0.68 |
+
+The same iterations and errors, the same peak memory (within 5 MB); the split and join of the vectors in `solve()`
+take 1-9 ms in both. The parallel `ExtractBlocksSym()` is slower than Eigen's sequential copy of contiguous blocks.
+
+The blocks assembled by a system class for fhhos4 (2026-12-23; the maintainer's design: `globalSystemFhhos4Class`, since renamed `globalSystemAsBlocksClass`,
+derived from QuickPEM's `globalSystemClass`, assembles $A_{TT}$ and $A_{FF}$ by their upper triangular part and
+$A_{FT}$ from the local systems of the cells, with the boundary conditions; no monolithic matrix, no split) against the
+split by the number of cell unknowns above. `hho-laplace`, 8 threads; the class built on QuickPEM's HEAD with patches
+3, 4, 7 only, the split from the benchmark tree (patches 2-10). The same iterations and errors in 5 cases (voro-8 k=3,
+cube.6 k=2, voro.6 k=1, hexahedra 32^3 k=1 and 16^3 k=3); PaStiX through the unchanged path, the same errors. Ratios:
+the class over the split (below 1: faster, or less memory):
+
+| case | peak memory | assembly | setup + solve |
+|---|---|---|---|
+| Voronoi voro-8, k=3 | 1585 MB, x0.57 | | |
+| tetrahedra cube.6, k=2 | 356 MB, x0.63 | | |
+| tetrahedra Voro-Tets-1 voro.6, k=1 | 786 MB, x0.66 | 2.75 s, x0.85 | 1.80 s, x1.01 |
+| hexahedra 32^3, k=1 | 1896 MB, x0.69 | | |
+| hexahedra 16^3, k=3 | 2428 MB, x0.57 | | |
+
+The times: voro.6 only, the two executables interleaved, 2 runs each (the other cases' single runs were compared with
+the previous day's, a faster machine state: not comparable). The library's setup and solve are unchanged (the same
+blocks).
+
+Where the time and the memory of that path go (2026-12-24, the class, timers and `/proc/self/status` added to a copy,
+8 threads for fhhos4, QuickPEM's assembly on its 16 threads): the assembly's wall time, its slowest thread (each:
+the local systems of its cells, QuickPEM's own computations; then their permutation and triplets), the rest after the
+threads (QuickPEM's sequential merge of the threads' triplet lists and `setFromTriplets()`), the peak memory during the
+assembly and the resident memory after it (the triplets freed), and the interpolation of 1 (the near null space) at
+QuickPEM's default quadrature degree ($2k+2$) and at degree $k$ (exact for a constant: the same iterations):
+
+| case | assembly | slowest thread (local systems, permutation + triplets) | merge + `setFromTriplets()` | triplets | peak in, after the assembly | interpolation of 1: $2k+2$, $k$ |
+|---|---|---|---|---|---|---|
+| hexahedra 16^3, k=3 | 4.53 s | 3.14 s (2.81 s, 0.13 s) | 1.39 s | 13.1 M | 1310 MB, 1073 MB | 0.178 s, 0.033 s |
+| prisms gdual 20, k=2 | 6.74 s | 5.09 s (4.74 s, 0.15 s) | 1.65 s | 14.9 M | 1520 MB, 542 MB | 0.320 s, 0.047 s |
+| Voronoi voro-8, k=3 | 2.82 s | 2.06 s (1.67 s, 0.16 s) | 0.76 s | 8.9 M | 835 MB, 710 MB | 0.187 s, 0.018 s |
+
+The triplets cost about 65 bytes each at their peak (lists, then their copy into one vector), about 5 times the blocks
+they build (142, 162 and 98 MB): the peak of the whole run on gdual (1520 MB); on the others, the peak comes at
+fhhos4's setup (1405, 920 MB), the memory freed after the assembly not being given back to the system.
+
+The near null space computed when the solver asks for it (2026-12-24: `nearNullSpace()`, called by `compute()`)
+instead of in the assembly: the same iterations, errors and peak memory in the 5 cases above; the interpolation of 1
+moves from QuickPEM's assembly timer to the solve's.
