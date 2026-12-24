@@ -408,21 +408,23 @@ public:
 	};
 
 private:
-	// The rows [first, end) of rows: their sizes, then their values, in parallel
+	// The rows [first, end) of rows: their sizes, then their values, in parallel. The static split of the rows: each
+	// thread first writes (on its NUMA node) the rows that the static loops of the solve over the rows give it (the
+	// condensed matrix is the operator of the finest level).
 	static SparseMatrix AddProduct(const ProductRows& rows, BigNumber first, BigNumber end)
 	{
 		BigNumber n = end - first;
 		ThreadLocal<ProductRows::Work> work(rows.Cols());
 		SparseMatrix S(n, rows.Cols());
 		SparseMatrixIndex* outer = S.outerIndexPtr();
-		#pragma omp parallel for schedule(dynamic, 1024)
+		#pragma omp parallel for schedule(static)
 		for (BigNumber i = 0; i < n; ++i)
 			outer[i + 1] = rows.Size(first + i, work.Local());
 		outer[0] = 0;
 		for (BigNumber i = 0; i < n; ++i)
 			outer[i + 1] += outer[i];
 		S.resizeNonZeros(outer[n]);
-		#pragma omp parallel for schedule(dynamic, 1024)
+		#pragma omp parallel for schedule(static)
 		for (BigNumber i = 0; i < n; ++i)
 			rows.Compute(first + i, outer[i + 1] - outer[i], S.innerIndexPtr() + outer[i], S.valuePtr() + outer[i], work.Local());
 		return S;

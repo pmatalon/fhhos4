@@ -204,12 +204,13 @@ public:
 			blocks->Multiply(x.data(), Ax.data());
 		}
 		else
-			Ax.noalias() = *OperatorOf<T>() * x;
+			SparseMatrixOps::MultiplyInto(*OperatorOf<T>(), x, Ax);
 	}
 
 	// The vectors of the cycle on this level (Multigrid::CycleIn()), in precision T, allocated at the setup
-	// (AllocateCycleVectors()): the solve allocates nothing. A large vector (more than 32 MB, glibc's largest reused block)
-	// would otherwise be fresh memory at each allocation, its page faults paid together by the threads of the process.
+	// (AllocateCycleVectors(), written first there by the threads: Parallel::SetZero()): the solve allocates nothing. A
+	// large vector (more than 32 MB, glibc's largest reused block) would otherwise be fresh memory at each allocation, its
+	// page faults paid together by the threads of the process.
 	template <typename T>
 	struct CycleVectors
 	{
@@ -263,21 +264,21 @@ private:
 		BigNumber n = LocalRowsOf<T>();
 		if (krylov)
 		{
-			vectors.KrylovC.resize(n);
-			vectors.KrylovV.resize(n);
-			vectors.KrylovD.resize(n);
-			vectors.KrylovW.resize(n);
+			Parallel::SetZero(vectors.KrylovC, n);
+			Parallel::SetZero(vectors.KrylovV, n);
+			Parallel::SetZero(vectors.KrylovD, n);
+			Parallel::SetZero(vectors.KrylovW, n);
 		}
 		if (IsCoarsestLevel())
 			return;
 		BigNumber nCoarse = CoarserLevel->LocalRows();
-		vectors.Residual.resize(n);
-		vectors.CoarseResidual.resize(nCoarse);
-		vectors.CoarseCorrection.resize(nCoarse);
+		Parallel::SetZero(vectors.Residual, n);
+		Parallel::SetZero(vectors.CoarseResidual, nCoarse);
+		Parallel::SetZero(vectors.CoarseCorrection, nCoarse);
 		if (std::is_same_v<T, float> && !CoarserLevel->IsCoarsestLevel() && !CoarserLevel->InSinglePrecision())
 		{
-			vectors.CoarseResidualInDouble.resize(nCoarse);
-			vectors.CoarseCorrectionInDouble.resize(nCoarse);
+			Parallel::SetZero(vectors.CoarseResidualInDouble, nCoarse);
+			Parallel::SetZero(vectors.CoarseCorrectionInDouble, nCoarse);
 		}
 	}
 

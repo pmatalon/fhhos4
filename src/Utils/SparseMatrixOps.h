@@ -60,9 +60,11 @@ namespace SparseMatrixOps
 		for (BigNumber c = 0; c < nChunks; ++c)
 			chunkOffsets[c + 1] = chunkOffsets[c] + chunks[c].Cols.size();
 
+		// Copied by the static split of the chunks: each thread first writes (on its NUMA node) a contiguous range of rows,
+		// the range that the static loops over the rows (the smoothers, MultiplyInto()) give it
 		Eigen::SparseMatrix<T, Eigen::RowMajor, Index> M(nRows, nCols);
 		M.resizeNonZeros(chunkOffsets[nChunks]);
-		#pragma omp parallel for schedule(dynamic)
+		#pragma omp parallel for schedule(static)
 		for (BigNumber c = 0; c < nChunks; ++c)
 		{
 			const RowChunkOf<Index>& chunk = chunks[c];
@@ -179,6 +181,14 @@ namespace SparseMatrixOps
 			for (int c = 0; c < nChunks; ++c)
 				count[c][j] += outer[j];
 		T.resizeNonZeros(outer[nCols]);
+		// First written by the static split of the rows of the transpose (on the NUMA nodes of the threads that read them
+		// there, e.g. a restriction in MultiplyInto()), which the scatter below doesn't follow
+		#pragma omp parallel for schedule(static)
+		for (BigNumber j = 0; j < nCols; ++j)
+		{
+			fill(T.innerIndexPtr() + outer[j], T.innerIndexPtr() + outer[j + 1], 0);
+			fill(T.valuePtr() + outer[j], T.valuePtr() + outer[j + 1], 0);
+		}
 		#pragma omp parallel for schedule(static, 1)
 		for (int c = 0; c < nChunks; ++c)
 		{
@@ -209,6 +219,54 @@ namespace SparseMatrixOps
 		if (Parallelism::NThreads() <= 1 || A.rows() <= 1 || A.nonZeros() < 20000)
 			return SparseMatrixOf<typename RowMajorSparseMatrix::Scalar>(A.transpose());
 		return TransposeIf(A, [](BigNumber, SparseMatrixIndex) { return true; });
+	}
+
+	// Sum of the a_ij*x_j over the positions [begin, end) of the arrays of a row-major matrix, as Eigen's sparse
+	// matrix-vector product computes it (PERFORMANCE.md, "Exactness facts"), in Sum (double: in double whatever T)
+	template <typename T, typename Sum = double>
+	Sum RowProduct(const T* val, const SparseMatrixIndex* col, const T* x, SparseMatrixIndex begin, SparseMatrixIndex end)
+	{
+		Sum sumEven = 0;
+		Sum sumOdd = 0;
+		SparseMatrixIndex p = begin;
+		for (; p + 1 < end; p += 2)
+		{
+			sumEven += (Sum)val[p] * x[col[p]];
+			sumOdd += (Sum)val[p + 1] * x[col[p + 1]];
+		}
+		if (p < end)
+			sumEven += (Sum)val[p] * x[col[p]];
+		return sumEven + sumOdd;
+	}
+
+	// y = A x, or y += A x (add): Eigen's y.noalias() = A * x (y += A * x), bit for bit (up to the sign of a zero), but its
+	// rows split statically among the threads, as the smoothers' loops over the rows (Eigen's split is dynamic): each
+	// thread reads the rows of A, and writes the coefficients of y, that it first wrote, on its NUMA node
+	template <typename T>
+	void MultiplyInto(const SparseMatrixOf<T>& A, const VectorOf<T>& x, VectorOf<T>& y, bool add = false)
+	{
+		if (!A.isCompressed())
+		{
+			if (add)
+				y.noalias() += A * x;
+			else
+				y.noalias() = A * x;
+			return;
+		}
+		BigNumber n = A.rows();
+		if (!add)
+			y.resize(n);
+		const SparseMatrixIndex* outer = A.outerIndexPtr();
+		const SparseMatrixIndex* col = A.innerIndexPtr();
+		const T* val = A.valuePtr();
+		const T* xp = x.data();
+		T* yp = y.data();
+		#pragma omp parallel for schedule(static) if (A.nonZeros() > 20000)
+		for (BigNumber i = 0; i < n; i++)
+		{
+			T sum = RowProduct<T, T>(val, col, xp, outer[i], outer[i + 1]);
+			yp[i] = (add ? yp[i] : T(0)) + sum; // Eigen: y = 0, then y += 1 * sum
+		}
 	}
 
 	// Symmetric matrix whose lower triangular part (diagonal included) is that of A: same matrix as

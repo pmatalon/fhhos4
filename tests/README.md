@@ -218,6 +218,9 @@ Unit tests of the parallel sparse matrix operations used in the setup of U-AMG (
   injections of the prolongations of U-AMG), which `Multiply` copies from `B`.
 - **`SparseMatrixOpsTest.TransposeGivesEigenTranspose`** (1 case) — `Transpose(A)`, parallel from 20000 non-zeros, vs.
   Eigen's `A.transpose()` (6000 x 2500 and 2500 x 6000 matrices, and a small one).
+- **`SparseMatrixOpsTest.MultiplyIntoGivesEigenProduct`** (1 case) — `MultiplyInto(A, x, y)` (y = A x and y += A x,
+  the rows split statically) vs. Eigen's product, in double and in single precision, parallel from 20000 non-zeros
+  (skipped with Eigen 3.4, which sums each row in one sum).
 - **`SparseMatrixOpsTest.TransposeOfColumnMajorArraysGivesEigenConversion`** (1 case) — the library's conversion of a
   compressed column-major input: `Transpose()` of its arrays read as a row-major `Eigen::Map` vs. Eigen's conversion to
   row-major (the same sizes).

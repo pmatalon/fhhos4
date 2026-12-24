@@ -953,7 +953,10 @@ namespace fhhos4
 		SolveTimes::Current.Reset();
 
 		Result result;
-		Vector rhs = Eigen::Map<const Vector>(b.Data, b.Size);
+		// The vectors of the Krylov method copied by the threads (Parallel::Copy()): their pages on the NUMA nodes of the
+		// threads that read them
+		Vector rhs;
+		Parallel::Copy(rhs, Eigen::Map<const Vector>(b.Data, b.Size));
 		if (_impl->Singular)
 		{
 			// The right-hand side projected onto the image of A (orthogonal to its kernel)
@@ -970,7 +973,8 @@ namespace fhhos4
 			return result;
 		}
 
-		Vector solution = callerX;
+		Vector solution;
+		Parallel::Copy(solution, callerX);
 		bool xEquals0 = _impl->Comm.All((solution.array() == 0).all()); // skips the products by the initial guess, as the program does
 		IterativeSolver* solver = _impl->ActiveSolver();
 		solver->Tolerance = Tolerance;
@@ -978,7 +982,7 @@ namespace fhhos4
 		SolveTimes::Scope krylov(SolveTimes::Krylov, 0);
 		solver->Solve(rhs, solution, xEquals0);
 		krylov.Stop();
-		callerX = solution;
+		Parallel::Copy(callerX, solution);
 
 		result.Iterations = solver->IterationCount;
 		result.RelativeResidual = solver->LastIterationResult.NormalizedResidualNorm;

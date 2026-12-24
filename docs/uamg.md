@@ -286,6 +286,19 @@ thread. On a large problem each is fresh memory, whose page faults cost ~4.5 tim
 (`PERFORMANCE.md`). The lists of matrices that grow by `push_back()` (the prolongations of the passes) are deques:
 Eigen's `SparseMatrix` move constructor is not `noexcept`, so a vector would copy them at each reallocation.
 
+NUMA placement: a page lands on the NUMA node of the thread that first writes it, and stays there. So the arrays that
+the solve reads are written first with the split of the loops that read them: the static split of the rows
+(`schedule(static)`, or `Parallel::ForEachRowBlock()`, the same split to a block of 4096 rows), that of the smoothers'
+passes, of `SparseMatrixOps::MultiplyInto()` (the transfers and A x: Eigen's sparse matrix-vector product, bit for bit,
+but Eigen splits the rows dynamically) and of the vector operations. The matrices: the condensed matrix
+(`StaticCondensation::AddProduct()`), the copy of `BuildByRows()` (the coarse operators, the prolongations), the
+transposes (`TransposeIf()`: written by the rows of the transpose before its scatter: the restrictions), the block CSR
+(`BlockSparseMatrix::FromCSR()`, in `UninitializedVector`s); the vectors at their allocation (`Parallel::SetZero()`) or
+by a parallel copy (`Parallel::Copy()`: FCG's residual, the library's solution); the post-smoother's copy of the
+pre-smoother's setup (`BlockDiagonalSolver::CopyFrom()`). A dynamic schedule, an Eigen expression on one thread, the
+zero-fill of a `vector`'s `resize()`, or the copy assignment of a large array put the pages elsewhere: on several NUMA
+nodes, the threads then read part of the array from another node.
+
 Exceptions: the coarse solver's solution (the coarsest level: small); the stand-alone solvers (`-s gs`, `-s uamg`...),
 whose stopping criteria read the residual of each iteration, keep `IterativeSolver::Solve()`'s loop (a vector per
 iteration). The first iteration writes the vectors first: on a NUMA machine their pages land where the solve's threads

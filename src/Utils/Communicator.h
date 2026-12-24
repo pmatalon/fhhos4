@@ -554,6 +554,25 @@ namespace Parallel
 			f(b * blocks.Size, std::min(blocks.Size, n - b * blocks.Size));
 	}
 
+	// The vectors of the solve written first by blocks of rows in parallel, at their allocation: each page on the NUMA node
+	// of the thread that the static split of the rows gives it, the split of the loops that read and write them later
+	// (writing in place keeps the pages where they are; a vector written first by one thread would have all of them on
+	// its node). y: rows zeros.
+	template <class V>
+	void SetZero(V& y, BigNumber rows)
+	{
+		y.resize(rows);
+		ForEachRowBlock(rows, [&](BigNumber i, BigNumber m) { y.segment(i, m).setZero(); });
+	}
+
+	// y = x, likewise
+	template <class V, class W>
+	void Copy(V& y, const W& x)
+	{
+		y.resize(x.rows());
+		ForEachRowBlock(x.rows(), [&](BigNumber i, BigNumber m) { y.segment(i, m) = x.segment(i, m); });
+	}
+
 	// The K sums of blockSums(first, size) (an std::array<double, K>: those of the rows [first, first + size), which it may
 	// also update) over the blocks of rows of a vector of n rows, in the order of the blocks (RowBlocks); on this process
 	template <int K, class BlockSums>

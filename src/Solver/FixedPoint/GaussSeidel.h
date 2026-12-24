@@ -470,24 +470,6 @@ private:
 	// - sparse matrix-vector product: for each row, two partial sums (even and odd positions) added at the end.
 	// In precision T: the sums in double, rounded when stored.
 
-	// Sum of the a_ij*x_j over the positions [begin, end) of the arrays of the matrix, as computed by Eigen's sparse
-	// matrix-vector product
-	template <typename T>
-	static double RowProduct(const T* val, const SparseMatrixIndex* col, const T* x, SparseMatrixIndex begin, SparseMatrixIndex end)
-	{
-		double sumEven = 0;
-		double sumOdd = 0;
-		SparseMatrixIndex p = begin;
-		for (; p + 1 < end; p += 2)
-		{
-			sumEven += (double)val[p] * x[col[p]];
-			sumOdd += (double)val[p + 1] * x[col[p + 1]];
-		}
-		if (p < end)
-			sumEven += (double)val[p] * x[col[p]];
-		return sumEven + sumOdd;
-	}
-
 	// x = (L+D)^{-1} * (b - Ux): Eigen's L_plus_D.solve(b - U*x), or L_plus_D.solve(b) if xEquals0.
 	// If Ux is given (and !xEquals0), Ux = U*x (old x).
 	template <typename T>
@@ -515,7 +497,7 @@ private:
 			double tmp = b[i];
 			if (!xEquals0)
 			{
-				double Ux_i = RowProduct(val, col, xp, d + 1, outer[i + 1]); // x_j, j > i: old values
+				double Ux_i = SparseMatrixOps::RowProduct(val, col, xp, d + 1, outer[i + 1]); // x_j, j > i: old values
 				if (Ux)
 					(*Ux)[i] = (T)Ux_i;
 				tmp -= Ux_i;
@@ -553,7 +535,7 @@ private:
 			double tmp = b[i];
 			if (!xEquals0)
 			{
-				tmp -= RowProduct(val, col, xp, outer[i], d); // x_j, j < i: old values
+				tmp -= SparseMatrixOps::RowProduct(val, col, xp, outer[i], d); // x_j, j < i: old values
 				if (b_Lx)
 					(*b_Lx)[i] = (T)tmp;
 			}
@@ -667,13 +649,13 @@ private:
 		{
 			#pragma omp parallel for if (A.nonZeros() > 20000)
 			for (BigNumber i = 0; i < n; ++i)
-				result[i] = (T)((*v)[i] - RowProduct(val, col, xp, _diagPos[i] + 1, outer[i + 1]));
+				result[i] = (T)((*v)[i] - SparseMatrixOps::RowProduct(val, col, xp, _diagPos[i] + 1, outer[i + 1]));
 		}
 		else
 		{
 			#pragma omp parallel for if (A.nonZeros() > 20000)
 			for (BigNumber i = 0; i < n; ++i)
-				result[i] = (T)-RowProduct(val, col, xp, _diagPos[i] + 1, outer[i + 1]);
+				result[i] = (T)-SparseMatrixOps::RowProduct(val, col, xp, _diagPos[i] + 1, outer[i + 1]);
 		}
 	}
 
@@ -691,13 +673,13 @@ private:
 		{
 			#pragma omp parallel for if (A.nonZeros() > 20000)
 			for (BigNumber i = 0; i < n; ++i)
-				result[i] = (T)((*v)[i] + RowProduct(val, col, xp, outer[i], _diagPos[i]));
+				result[i] = (T)((*v)[i] + SparseMatrixOps::RowProduct(val, col, xp, outer[i], _diagPos[i]));
 		}
 		else
 		{
 			#pragma omp parallel for if (A.nonZeros() > 20000)
 			for (BigNumber i = 0; i < n; ++i)
-				result[i] = (T)-RowProduct(val, col, xp, outer[i], _diagPos[i]);
+				result[i] = (T)-SparseMatrixOps::RowProduct(val, col, xp, outer[i], _diagPos[i]);
 		}
 	}
 };

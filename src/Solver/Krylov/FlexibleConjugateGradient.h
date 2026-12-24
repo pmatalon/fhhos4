@@ -98,12 +98,12 @@ public:
 		Vector& r = this->Residual;
 		if (xEquals0)
 		{
-			r = b;
+			Parallel::Copy(r, b);
 			result.SetResidualAsB();
 		}
 		else
 		{
-			r = ResidualOfSymmetric(b, x);                            result.AddWorkInFlops(Cost::DAXPY(A));
+			ResidualOfSymmetricInto(b, x, r);                         result.AddWorkInFlops(Cost::DAXPY(A));
 			result.SetResidualNorm(Parallel::Norm(r));                result.AddWorkInFlops(Cost::Norm(r));
 		}
 
@@ -226,7 +226,7 @@ public:
 			// Residual replacement (the loop condition then evaluates the stopping criteria on the true residual)
 			if (this->ResidualRecomputation > 0 && (this->IterationCount % this->ResidualRecomputation == 0 || StoppingCriteriaMet(result)))
 			{
-				r = ResidualOfSymmetric(b, x);                        result.AddWorkInFlops(Cost::DAXPY(A));
+				ResidualOfSymmetricInto(b, x, r);                     result.AddWorkInFlops(Cost::DAXPY(A));
 				result.ReplaceResidualNorm(Parallel::Norm(r));        result.AddWorkInFlops(Cost::Norm(r));
 			}
 
@@ -244,23 +244,28 @@ public:
 	}
 
 private:
-	// b - A x, A read from its lower triangular part (symmetric), or in full on several processes
-	Vector ResidualOfSymmetric(const Vector& b, const Vector& x) const
+	// r = b - A x, A read from its lower triangular part (symmetric), or in full on several processes; r written in place
+	// (its pages stay on the NUMA nodes where AllocateIterationVectors() placed them)
+	void ResidualOfSymmetricInto(const Vector& b, const Vector& x, Vector& r) const
 	{
 		if (this->Distributed)
-			return b - *this->Distributed * x;
-		return b - this->Matrix->selfadjointView<Eigen::Lower>() * x;
+			r.noalias() = b - *this->Distributed * x;
+		else
+			r.noalias() = b - this->Matrix->selfadjointView<Eigen::Lower>() * x;
 	}
 
 	// The vectors of the iterations, of n rows: r (Residual), z, and those of the Truncation + 1 directions in use at most
 	// (the previous ones and the new one)
 	void AllocateIterationVectors(BigNumber n)
 	{
-		this->Residual.resize(n);
-		_z.resize(n);
+		Parallel::SetZero(this->Residual, n);
+		Parallel::SetZero(_z, n);
 		_spareVectors.clear();
 		for (int i = 0; i < 2 * (Truncation + 1); i++)
-			_spareVectors.push_back(make_unique<Vector>(n));
+		{
+			_spareVectors.push_back(make_unique<Vector>());
+			Parallel::SetZero(*_spareVectors.back(), n);
+		}
 	}
 
 	// A vector for a new direction: a spare one (allocated at the setup)

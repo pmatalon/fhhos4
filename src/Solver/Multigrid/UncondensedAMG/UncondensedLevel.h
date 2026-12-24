@@ -2097,7 +2097,7 @@ public:
 				_passR[i] = SparseMatrixOps::Transpose(_passP[i]);
 			_transferBuffers.resize(_passP.size());
 			for (size_t i = 1; i < _passP.size(); i++)
-				_transferBuffers[i].resize(_passP[i].rows());
+				Parallel::SetZero(_transferBuffers[i], _passP[i].rows());
 		}
 		else
 			Restriction() = SparseMatrixOps::Transpose(Prolongation());
@@ -2261,14 +2261,19 @@ private:
 			if (const DenseMatrix* functions = coarseLevel->FaceNearNullSpace)
 			{
 				int nFunctionDoFs = coarseLevel->FaceNearNullSpaceDoFs;
-				VectorOf<T> faceValues(nFunctionDoFs);
-				for (BigNumber i = 0; i < nFaces; i++)
+				#pragma omp parallel if (nFaces > 20000)
 				{
-					faceValues.noalias() = functions->middleRows(FaceAt(i)*nFunctionDoFs, nFunctionDoFs).template cast<T>() * e.segment(PLevelPosition(i)*nLowerDegreeUnknowns, nLowerDegreeUnknowns);
-					x.segment(i*nHigherDegreeUnknowns, nFunctionDoFs) += faceValues;
+					VectorOf<T> faceValues(nFunctionDoFs);
+					#pragma omp for
+					for (BigNumber i = 0; i < nFaces; i++)
+					{
+						faceValues.noalias() = functions->middleRows(FaceAt(i)*nFunctionDoFs, nFunctionDoFs).template cast<T>() * e.segment(PLevelPosition(i)*nLowerDegreeUnknowns, nLowerDegreeUnknowns);
+						x.segment(i*nHigherDegreeUnknowns, nFunctionDoFs) += faceValues;
+					}
 				}
 				return;
 			}
+			#pragma omp parallel for if (nFaces > 20000)
 			for (BigNumber i = 0; i < nFaces; i++)
 				x.segment(i*nHigherDegreeUnknowns, nLowerDegreeUnknowns) += e.segment(PLevelPosition(i)*nLowerDegreeUnknowns, nLowerDegreeUnknowns);
 		}
@@ -2280,15 +2285,15 @@ private:
 			const VectorOf<T>* e_i = &e;
 			for (size_t i = passP.size() - 1; i > 0; i--)
 			{
-				buffers[i].noalias() = passP[i] * *e_i;
+				SparseMatrixOps::MultiplyInto(passP[i], *e_i, buffers[i]);
 				e_i = &buffers[i];
 			}
-			x.noalias() += passP[0] * *e_i;
+			SparseMatrixOps::MultiplyInto(passP[0], *e_i, x, true);
 		}
 		else if (this->IsDistributed())
 			DistributedProlongation().MultiplyAdd(e, x);
 		else
-			x.noalias() += Prolongation() * e;
+			SparseMatrixOps::MultiplyInto(Prolongation(), e, x, true);
 	}
 
 	void RestrictIn(VectorOf<T>& vectorOnThisLevel, VectorOf<T>& vectorOnTheCoarserLevel)
@@ -2305,10 +2310,12 @@ private:
 			{
 				// The transpose of the prolongation
 				int nFunctionDoFs = coarseLevel->FaceNearNullSpaceDoFs;
+				#pragma omp parallel for if (nFaces > 20000)
 				for (BigNumber i = 0; i < nFaces; i++)
 					vectorOnTheCoarserLevel.segment(PLevelPosition(i)*nLowerDegreeUnknowns, nLowerDegreeUnknowns) = functions->middleRows(FaceAt(i)*nFunctionDoFs, nFunctionDoFs).transpose().template cast<T>() * vectorOnThisLevel.segment(i*nHigherDegreeUnknowns, nFunctionDoFs);
 				return;
 			}
+			#pragma omp parallel for if (nFaces > 20000)
 			for (BigNumber i = 0; i < nFaces; i++)
 				vectorOnTheCoarserLevel.segment(PLevelPosition(i)*nLowerDegreeUnknowns, nLowerDegreeUnknowns) = vectorOnThisLevel.segment(i*nHigherDegreeUnknowns, nLowerDegreeUnknowns);
 		}
@@ -2320,15 +2327,15 @@ private:
 			const VectorOf<T>* r = &vectorOnThisLevel;
 			for (size_t i = 0; i + 1 < passR.size(); i++)
 			{
-				buffers[i + 1].noalias() = passR[i] * *r;
+				SparseMatrixOps::MultiplyInto(passR[i], *r, buffers[i + 1]);
 				r = &buffers[i + 1];
 			}
-			vectorOnTheCoarserLevel.noalias() = passR.back() * *r;
+			SparseMatrixOps::MultiplyInto(passR.back(), *r, vectorOnTheCoarserLevel);
 		}
 		else if (this->IsDistributed())
 			DistributedProlongation().MultiplyTransposed(vectorOnThisLevel, vectorOnTheCoarserLevel);
 		else
-			vectorOnTheCoarserLevel.noalias() = Restriction() * vectorOnThisLevel; // as Level::Restrict()
+			SparseMatrixOps::MultiplyInto(Restriction(), vectorOnThisLevel, vectorOnTheCoarserLevel); // as Level::Restrict()
 	}
 
 public:

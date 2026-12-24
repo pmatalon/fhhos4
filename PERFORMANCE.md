@@ -1938,6 +1938,64 @@ setup / solve (s); `p x t` on CPUs 0 to p t - 1, each process on its own.
 - The jobs: 3 h 11 of 4 h (per tree: build 2.5 min, memory 11 s, strong 11.5 min, bind 20.5 min, large 60 min, mostly
   the program's assembly of k=2 n=32), peak 17.7 GB; the 2 nodes 16 min of 30 (10 of them the probe's timeout), 27.5 GB.
 
+2026-12-23, the same cluster (PBS jobs 3232851 and 3232854, `~/code/fhhos4-cluster/results/3232851-3232854`): job 1 on
+a node `lml` (be-lml029, 2x EPYC 9454, 8 NUMA nodes of 12 cores; idle at the start), CPUs 0-31: NUMA nodes 0, 1, 2 (12
++ 12 + 8 cores); not comparable with 2026-11-22 (`par`). Four source trees step by step on the same node, all with the
+timers and Prof.h's NUMA table: before (`14d84afa`, the code of 2026-11-22), after (`56c0a140`), nopad (after, the
+padding against false sharing at 16 bytes), numafix (after, with the fix of the solve's NUMA placement, Next ideas).
+Cube-tet, `-s fcglibuamg`, the threads bound (`OMP_PLACES=cores OMP_PROC_BIND=close`), best of 3 (the runs within
+1-3%), elapsed setup / solve (s); the same iterations everywhere.
+
+| Case, iterations | | 1 x 8 | 1 x 16 | 1 x 32 | 2 x 16 | 4 x 8 | 32 x 1 |
+|---|---|---|---|---|---|---|---|
+| k=0 n=64, 26 | before | 1.97 / 2.16 | 1.35 / 1.41 | 1.04 / 1.06 | 1.18 / 0.93 | 0.88 / 0.76 | 0.36 / 0.63 |
+| | after | 1.77 / 2.17 | 1.15 / 1.41 | 0.87 / 1.08 | 0.77 / 0.93 | 0.56 / 0.76 | 0.35 / 0.66 |
+| | numafix | 1.79 / 2.14 | 1.17 / 1.40 | 0.86 / 1.01 | 0.77 / 0.92 | 0.56 / 0.76 | 0.36 / 0.66 |
+| | nopad | 1.89 / 2.16 | 1.25 / 1.41 | 0.91 / 1.07 | 0.81 / 0.92 | 0.61 / 0.76 | 0.36 / 0.65 |
+| k=2 n=32, 33 | before | | 0.62 / 2.29 | 0.45 / 1.61 | 0.75 / 1.52 | 0.67 / 1.27 | 0.29 / 1.21 |
+| | after | | 0.59 / 2.35 | 0.43 / 1.67 | 0.36 / 1.40 | 0.30 / 1.26 | 0.24 / 1.22 |
+| | numafix | | 0.63 / 2.29 | 0.48 / 1.50 | 0.36 / 1.37 | 0.30 / 1.25 | 0.24 / 1.22 |
+| | nopad | | 0.60 / 2.36 | 0.43 / 1.70 | 0.37 / 1.41 | 0.31 / 1.27 | 0.21 / 1.18 |
+
+- The NUMA fix (numafix against after, 1 x 32): the solve x0.93 at k=0 n=64 (1.08 -> 1.01 s), x0.90 at k=2 n=32 (1.67
+  -> 1.50); at k=2 the post-smoothing 0.67 -> 0.56 s, the restriction 0.058 -> 0.019 and the prolongation 0.044 ->
+  0.016 (the p-level transfers in parallel); at k=0 the post-smoothing 0.325 -> 0.293, the pre-smoothing 0.242 ->
+  0.226, the restriction 0.066 -> 0.053. Within one NUMA node (1 x 8) and on processes: unchanged. The setup at k=2
+  x1.09 (0.434 -> 0.475 s, in every run): level 0's Lanczos products (0.083 -> 0.120 s), whose vectors (the
+  pre-smoother's work vectors) all landed on one NUMA node. The NUMA table: level 0's operator (at k=2 its block CSR,
+  before 40-50% of each slice on the node reading it), R, P, FCG's vectors, the level's b and x now on the node of the
+  threads that read them; still on one node: the pre-smoother's block inverses (91.6 MB at k=2, all on node 0:
+  `BlockDiagonalSolver::Setup()` zero-fills them from one thread) and the smoothers' work vectors (each on one node:
+  memory that malloc reuses from arrays freed before, already placed, so that writing it first places nothing). Under
+  `numactl --interleave=0-2` the fix's solve is 4% faster still (1.01 -> 0.97 s, 1.50 -> 1.44): what is left of the
+  placement.
+- Threads against processes after the fix, the solve on 1 x 32 / 32 x 1: k=2 n=32 1.22 times slower (1.36 before the
+  fix), k=0 n=64 1.53 (1.65). At k=0 the interleave barely closes it (0.97 s): not the placement. Level 0's smoothing
+  at k=0: the pre-smoothing 0.226 / 0.130 s, the post-smoothing 0.293 / 0.203.
+- The smoothers' setup on 32 threads (its new timers), 1 x 32 / 32 x 1: 0.122 / 0.020 s at k=0 n=64, of which Lanczos's
+  products 0.105 / 0.013 (level 0: 10 products of Eigen's `Ap.noalias() = A * p`, 201 MB each, ~20 GB/s: one core's
+  bandwidth); the block inverses 0.010, the post-smoother's copy 0.008 -> 0.000 with the fix. Eigen's product is
+  parallel on the laptop (1M rows, 7 non-zeros per row: 6.1 ms on 1 thread, 4.3 on 4; `SparseMatrixOps::MultiplyInto()`
+  5.4 / 3.7): why not there, not known.
+- Before against after (the aggregation in parallel, the distributed setup of 2026-12-09/10): the setup x0.84 / x0.97 on
+  1 x 32 (k=0 n=64 / k=2 n=32), x0.65 / x0.47 on 2 x 16, x0.64 / x0.44 on 4 x 8; the solve unchanged. The aggregation on
+  1 x 32 at k=0 n=64: 0.274 -> 0.145 s, its order 0.103 -> 0.032 (estimated 0.02-0.03), its greedy 0.166 -> 0.098
+  (estimated ~0.1).
+- The padding against false sharing (nopad against after): without it the setup x1.05-1.08 at k=0 (1 x 8 to 4 x 8),
+  mostly the condensation (1 x 16: 0.030 -> 0.061 s) and the chaining of P (0.065 -> 0.098); at k=2 and in the solve
+  within the noise. Kept.
+- `ParallelOrderMinLevelSize` on 1 x 32, k=0 n=64: 256 as 1024 (setup 0.86 s), 4096 x1.03. 1024 kept.
+- Two nodes (job 3232854, two nodes `par`): the probe over UCX killed by its timeout (300 s) in the setup of the coarse
+  solver, on 64 x 1; this round's `ucx_info -d` lists only the memory domains `self` and `tcp` (no InfiniBand, no shared
+  memory). Over OFI's TCP, 64 x 1 against 32 x 1: the setup x0.75 / x0.85 (k=0 n=64 / k=2 n=32), the solve x1.42 /
+  x1.02 (0.79 -> 1.13 s, 1.51 -> 1.54); weak, k=1 n=51 on 32 -> n=64 on 64: the solve 1.67 -> 2.89 s. The coarse matrix
+  gathered on the process 0 instead of MUMPS (`-reproducibility on-fixed-nthreads`), k=0 n=64: the solve 0.79 -> 0.62 s
+  on 32 x 1 (x0.79), 1.13 -> 0.59 on 64 x 1 (x0.52): MUMPS's coarse solve costs more than the second node gains, as
+  expected with ~57k unknowns per process (it depends on the sizes per process and of the coarse problem).
+- `perf stat`: no event counted (`run.pbs` cut the events' names at their digits: fixed for the next round).
+- The jobs: job 1 1 h 48 of 3 h (per tree: build 2.5 min, threads 20 min, numa 3.6 min, threshold 1.4 min), peak
+  18.5 GB; job 2 11 min of 45 (5 of them the UCX probe's timeout), 26.2 GB.
+
 **The reproducibility modes** (2026-11-26, ADR-0024): the cost of `-reproducibility on-any-nthreads` against `none`
 (the default), within the memory caps, plugged in, best of 2, elapsed setup / solve (s). Ratios are times with / times
 without (x0.5: twice faster). Scripts and logs: `build/bench_repro/` (`run.sh`), `build-mpi/bench_repro_mpi/`.
@@ -2334,24 +2392,43 @@ the sequential aggregation 0.27, the passes' other steps 0.18, the smoothers' se
 solve's 0.31 s: the NUMA placement (none within one NUMA node), mostly level 0's smoothing. Hence the entries below, by
 gain. On all the cores, processes or threads, the solve follows the node's bandwidth (the CCDs): its gains there are
 fewer bytes read, not more parallelism.
-- **The solve's NUMA placement** — measured, cause to find. On 32 cores (2 NUMA nodes) one process with threads solves
-  1.17-1.34 times slower than 32 processes, the same within one NUMA node, and binding the threads does not help: some
-  arrays of level 0's smoothing are read by threads of the other NUMA node than the one that first wrote them. The
-  lead: the solve's vectors are allocated at the setup without being written (`Level::AllocateCycleVectors()`,
-  `BlockChebyshev::AllocateWorkVectors()`: Eigen's `resize()`), so the first solve's first kernel to write each places
-  its pages: wrong if that kernel is an Eigen vector expression (one thread) or Eigen's sparse x dense product
-  (`schedule(dynamic)`: another split of the rows at each call); level 0's matrix is placed by the split of the
-  condensation that writes it. To find by reading the code (which kernel first writes each array that level 0's
-  smoothing reads), to confirm on the cluster (below). Then first-write each with the static split of the rows that
-  reads it, and replace Eigen's product where it reads a large matrix. Gain: up to the 2 x 16 solve (k=0 n=64: 1.07 ->
-  ~0.83 s), on any node of several NUMA nodes (2 sockets: every cluster node).
+- **The solve's NUMA placement** — fixed (2026-12-23, bit-identical, not committed), measured on the cluster
+  (2026-12-23 in "Distributed memory (MPI)"): the solve on 1 x 32 x0.93 at k=0 n=64, x0.90 at k=2 n=32, the setup x1.09
+  at k=2. Left, by the NUMA table: the pre-smoother's block inverses (`BlockDiagonalSolver::Setup()`: written first by
+  one thread; to write first with the static split, as `CopyFrom()`), and the smoothers' work vectors, whose memory
+  malloc reuses already placed (fresh memory for them: try first `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=<1 MB>` in
+  the environment, which turns off glibc's growing threshold). The interleave gains 4% more: the bound of what is
+  left; the setup's slowdown at k=2 is the work vectors. Before the fix: On 32 cores (2 NUMA nodes) one process with threads solves 1.17-1.34 times slower than
+  32 processes, the same within one NUMA node, and binding the threads does not help: some arrays of level 0's
+  smoothing are read by threads of the other NUMA node than the one that first wrote them. Found, of the arrays that
+  the solve reads at each cycle (a page stays on the node of its first writer):
+  - level 0's operator: at k=0 the condensed matrix, filled with `schedule(dynamic, 1024)`
+    (`StaticCondensation::AddProduct()`); at k=2 its block CSR copy, whose values `vector::resize()` zero-filled from the
+    calling thread (`BlockSparseMatrix::FromCSR()`): all on one node;
+  - the post-smoother's inverse diagonal (k=0) or block inverses (k=2): `BlockChebyshev::CopySetup()` copies the
+    pre-smoother's by assignment, from the calling thread: all on one node (the post-smoothing's gap, 0.08 s at k=0
+    n=64, the largest);
+  - FCG's residual, the b of level 0's smoothing: `r = b` (one thread), then from the 20th iteration the residual
+    recomputed by the library (`ResidualRecomputation = 20`) moved into `r` from a vector written by one thread; the
+    library's solution `x` copied by one thread at each solve;
+  - the coarse operators and prolongations (`BuildByRows()`'s copy, `schedule(dynamic)`), the restrictions (the
+    scatter of `TransposeIf()`), the cycle vectors first written by Eigen's sparse x vector product, whose split is
+    dynamic (it also reads the transfers' matrices and, at k=2, level 0's operator in double for A x with another
+    split each call);
+  - the p-level transfers at k=2 (level 0 to 1): sequential loops over the faces (0.026 s of restriction on level 0 on
+    1 x 32, job 3113388).
+  The fix: each written first with the static split of the rows that reads it (`docs/uamg.md`, "Vectors of the solve":
+  `Parallel::SetZero()` and `Parallel::Copy()`, `schedule(static)` in the fills, `BlockDiagonalSolver::CopyFrom()`,
+  `SparseMatrixOps::MultiplyInto()`: Eigen's product with a static split, bit for bit), the p-level transfers in
+  parallel. Gain estimated up to the 2 x 16 solve (k=0 n=64: 1.07 -> ~0.83 s), on any node of several NUMA nodes (2
+  sockets: every cluster node); not measurable on the laptop (one NUMA node).
 - **The aggregation in parallel** — the order done (2026-11-23), the greedy faster (2026-11-25), the rest estimated.
   26% of the setup on 32 threads (k=0 n=64: 0.28 of 1.08 s; its order 0.11, its greedy 0.17), 9% on the laptop's 8;
   small at k=2 (0.03 of 0.49 s: it runs on the k=0 level). `CoarseningPass::Aggregate()`, the default flat passes; on
   several processes each runs it on its own cells.
   - The order: parallel, bit-identical (Done, "The aggregation order in parallel"): 0.058 -> 0.046 s on the laptop's 8
     threads at n=48, bound by its random accesses (~9 per cell, against ~6 prefetched for the sequential order); on
-    32 cores, to measure (estimated 0.11 -> ~0.02-0.03 s). Left: its per-cell data together as the sequential
+    32 cores 0.103 -> 0.032 s (2026-12-23). Left: its per-cell data together as the sequential
     order's (the claim, the start and size of the neighbour list, the count in one struct: ~6 accesses per cell
     instead of ~9, ~1.5 times faster parallel levels), and a threshold of ~300-500 cells on 8 threads (the levels on
     one thread are 0.009 of its 0.046 s).
@@ -2359,8 +2436,8 @@ fewer bytes read, not more parallelism.
     than the whole sequential greedy, and barriers cost more on 32 threads. It spends ~180 ns per aggregate on one
     thread (n=48: 0.096 s, ~530k aggregates over the passes); level 0's four passes hold 94% of the cells it visits
     (n=48: 527k, 265k, 133k, 67k of ~1.06M). Done (2026-11-25): on several threads, on the cells renumbered in its
-    order, 1.9 times faster on 8 threads plus the renumbering (`Aggregate()` x0.86); on 32 cores, to measure
-    (estimated 0.17 -> ~0.1 s); prefetching the probable partner was slower. The options left, estimated on 32
+    order, 1.9 times faster on 8 threads plus the renumbering (`Aggregate()` x0.86); on 32 cores 0.166 -> 0.098 s
+    (2026-12-23); prefetching the probable partner was slower. The options left, estimated on 32
     threads at k=0 n=64:
     - Overlapping it with work that does not depend on it: level 0's smoothers' setup (it reads only level 0's
       operator: in double, in single precision, or in block CSR built from it by `OnStartSetup()`, and for a
@@ -2377,25 +2454,16 @@ fewer bytes read, not more parallelism.
       greedy, ~0.1 s after the renumbering, -> ~0.01 s, the setup -8%; ~40 lines, an option of the library and the
       program, its documentation and a test). The iterations vary by at most one with the processes; to check with
       `amg_papers.sh`.
-- **The smoothers' setup on 32 threads** — to profile. k=0 n=64: 0.17 s on 4 threads, 0.12 on 32 (rank 0 of 32
-  processes: 0.026); k=2 n=32 0.14 against 0.08. Lanczos (its products and dots) or the block inverses: timers inside.
-- **The next cluster round** — prepared from these questions: (1) which arrays of the solve sit on the wrong NUMA node:
-  a query in `Prof.h` (`move_pages()` returns the node of each page) on level 0's matrix and the solve's vectors, and
-  1 x 32 under `numactl --interleave=0,1`; `perf stat` on the remote DRAM accesses if `perf` works there; (2) MPI over
-  InfiniBand: `step_nodes`'s probe with one thread per process (the bug of job 3113389), `ucx_info -d`, then the same
-  runs over UCX and over TCP: whether 2 nodes gain over 1 in the solve (TCP: slower); (3) the node type pinned (`par`;
-  `resources_used.nodetype` names it: whether the select accepts it), so the rounds compare; (4) the aggregation on
-  many threads (Done, "The aggregation order in parallel" and "The greedy aggregation on the cells renumbered in its
-  order"): the trees before (`14d84afa`) and after them, with `instrument.py`'s timers ("aggr: order", "aggr:
-  renumbering", "aggr: greedy", "pass: Aggregate"), k=0 n=64 on 1 x 8, 1 x 16, 1 x 32 (estimated on 1 x 32: the order
-  0.11 -> ~0.02-0.03 s, the greedy 0.17 -> ~0.1 s plus ~0.005-0.01 s of renumbering), and k=2 n=32 (small there);
-  the threshold `ParallelOrderMinLevelSize` (1024, set on the laptop's 8 threads) on 32 threads: 256, 1024 and 4096 in
-  one tree (an environment variable read by the instrumented copy); from the results, whether the opt-in split of the
-  greedy among the threads is worth it (Next ideas, "The aggregation in parallel"); (5) the other changes above, on
-  32 threads; (6) the setup on few processes of many threads (Distributed memory, 2026-12-09): k=2 n=32 on 1 x 32,
-  2 x 16, 4 x 8 before and after it, with the distributed timers (`build/prof_aster/instrument_mpi2.py`) added to
-  `instrument.py`'s, and the padding of `ThreadLocal` and of `BuildByRows()`'s chunks against none on 1 x 32 and
-  2 x 16 (Distributed memory, 2026-12-09: 4-8% on the laptop's 8 cores).
+- **The smoothers' setup on 32 threads** — profiled (2026-12-23): Lanczos's products, 0.105 of 0.122 s at k=0 n=64 on 1
+  x 32 (32 x 1: 0.013), level 0's ten products of Eigen's `Ap.noalias() = A * p` at ~20 GB/s. `SparseMatrixOps::
+  MultiplyInto()` there instead (bit for bit), and the micro-benchmark of Eigen's product against it on the cluster's 32
+  threads, to find why.
+- **The next cluster round** — after the round of 2026-12-23 ("Distributed memory (MPI)"), on one node, the trees
+  numafix and its next version: the pre-smoother's block inverses written first by the static split; the work vectors
+  in fresh memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`, an environment variable: no code); Lanczos
+  with `MultiplyInto()` and `scripts/perf`'s micro-benchmark of Eigen's product on 32 threads; `perf stat` with the
+  events' names fixed, for the k=0 gap that the interleave leaves (1.53 times on 1 x 32). On two nodes, only if UCX
+  sees InfiniBand (`ucx_info -d` lists `self` and `tcp` only, 2026-12-23): over TCP the second node loses in the solve.
 - **The condensation, 1.7x on 8 threads** (0.14 / 0.08 s at n=48) — to profile: its sequential part is not known (its
   loops are parallel; the per-cell heap allocations of Eigen's dense blocks, `_W`'s outer index zero-filled by Eigen?).
 - **`BuildByRows()`'s chunks** (the products, the chaining of P, 3.0x on 8 threads): each chunk's vectors grow by

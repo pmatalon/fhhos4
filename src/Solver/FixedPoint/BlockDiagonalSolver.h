@@ -109,6 +109,33 @@ public:
 		return _method;
 	}
 
+	// A copy of other (e.g. the setup of the pre-smoother in the post-smoother), each block written by the thread that
+	// the static split of the blocks gives it, as the smoothers' loops over the block rows: on its NUMA node, where the
+	// copy assignment would write all of them from the calling thread
+	void CopyFrom(const BlockDiagonalSolver& other)
+	{
+		_blockSize = other._blockSize;
+		_method = other._method;
+		_permP = other._permP;
+		_permQ = other._permQ;
+		_rank = other._rank;
+		CopyBlocks(other._blocks, _blocks);
+		CopyBlocks(other._singleBlocks, _singleBlocks);
+	}
+
+private:
+	template <class Matrix>
+	void CopyBlocks(const Matrix& from, Matrix& to)
+	{
+		to.resize(from.rows(), from.cols());
+		BigNumber nb = _blockSize > 0 ? from.cols() / _blockSize : 0;
+		#pragma omp parallel for schedule(static) if (from.size() > 20000)
+		for (BigNumber i = 0; i < nb; ++i)
+			to.middleCols(i * _blockSize, _blockSize) = from.middleCols(i * _blockSize, _blockSize);
+	}
+
+public:
+
 	// After a setup in precision T: the blocks i of 'blocks' factorized again, D_i being diagonalBlock(i) (in double)
 	template <typename T, class DiagonalBlock>
 	void Refactorize(const vector<BigNumber>& blocks, DiagonalBlock diagonalBlock)

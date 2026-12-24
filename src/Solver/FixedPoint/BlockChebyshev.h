@@ -322,11 +322,12 @@ public:
 	}
 
 private:
+	// Copied by the threads (on the NUMA nodes of those that read each part), not by the calling thread
 	void CopySetup(const BlockChebyshev& o)
 	{
-		_diagBlockSolver = o._diagBlockSolver;
-		_double.InvDiag = o._double.InvDiag;
-		_single.InvDiag = o._single.InvDiag;
+		_diagBlockSolver.CopyFrom(o._diagBlockSolver);
+		Parallel::Copy(_double.InvDiag, o._double.InvDiag);
+		Parallel::Copy(_single.InvDiag, o._single.InvDiag);
 		_lambdaMaxEstimate = o._lambdaMaxEstimate;
 		this->SetupComputationalWork = o.SetupComputationalWork;
 	}

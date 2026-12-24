@@ -356,9 +356,9 @@ private:
 		if (this->_mixedPrecision)
 		{
 			BigNumber n = A.rows();
-			_mixedPrecisionResidual.resize(n);
-			_singleResidual.resize(n);
-			_singleCorrection.resize(n);
+			Parallel::SetZero(_mixedPrecisionResidual, n);
+			Parallel::SetZero(_singleResidual, n);
+			Parallel::SetZero(_singleCorrection, n);
 		}
 
 		/*if (this->Cycle == CycleType::K)
@@ -804,7 +804,7 @@ private:
 	{
 		if (this->Cycle == CycleType::V || this->Cycle == CycleType::W)
 		{
-			ec.setZero(rc.rows());
+			Parallel::SetZero(ec, rc.rows());
 			bool ecEquals0 = true;
 			for (int i = 0; i < this->WLoops; ++i)
 			{
@@ -848,15 +848,10 @@ private:
 		// The vector operations by blocks of rows in parallel, the reductions of a pass fused (see FlexibleConjugateGradient)
 		const Communicator& comm = Communicator::Current();
 		BigNumber n = r.rows();
-		auto setZero = [](VectorOf<T>& y, BigNumber rows)
-		{
-			y.resize(rows);
-			Parallel::ForEachRowBlock(rows, [&](BigNumber i, BigNumber m) { y.segment(i, m).setZero(); });
-		};
 
 		// Apply multigrid preconditioner: c = Prec(r)
 		VectorOf<T>& c = vectors.KrylovC;
-		setZero(c, n);
+		Parallel::SetZero(c, n);
 		bool cEquals0 = true;
 		IterationResult precResult1;
 		VectorOf<T>& v = vectors.KrylovV; // v = A*c
@@ -898,7 +893,7 @@ private:
 		{
 			// Apply multigrid preconditioner: d = Prec(r)
 			VectorOf<T>& d = vectors.KrylovD;
-			setZero(d, n);
+			Parallel::SetZero(d, n);
 			bool dEquals0 = true;
 			IterationResult precResult2;
 			VectorOf<T>& w = vectors.KrylovW; // w = A*d

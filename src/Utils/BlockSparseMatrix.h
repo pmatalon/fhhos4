@@ -47,9 +47,9 @@ public:
 	vector<SparseMatrixIndex> BlockStart; // the first row (and column) of each block, then the number of rows
 	int BlockSize = 0;                    // the size of all the blocks, 0 if they have different sizes
 	vector<SparseMatrixIndex> RowStart;   // the blocks of the block row I: RowStart[I], ..., RowStart[I + 1] - 1
-	vector<SparseMatrixIndex> Cols;       // the block column of each block, increasing in each block row
+	UninitializedVector<SparseMatrixIndex> Cols; // the block column of each block, increasing in each block row
 	vector<size_t> ValueStart;            // the values of the block row I, from ValueStart[I]: its blocks one after the other
-	vector<T> Values;
+	UninitializedVector<T> Values; // written first by FromCSR()'s threads, not by resize()
 
 	// The largest block (the kernels sum the rows of a block row in an array of this size on the stack)
 	static constexpr int MaxBlockSize = 256;
@@ -170,7 +170,9 @@ public:
 		{
 			vector<SparseMatrixIndex> cols, row, merged;
 			vector<size_t> offsets; // of the blocks of the block row in its values
-			#pragma omp for schedule(dynamic, 1024)
+			// The static split of the block rows, that of the smoothers' loops: each thread first writes the values it reads
+			// there, on its NUMA node
+			#pragma omp for schedule(static)
 			for (BigNumber I = 0; I < nb; I++)
 			{
 				blockCols(I, cols, row, merged);

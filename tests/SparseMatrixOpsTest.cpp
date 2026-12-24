@@ -101,6 +101,47 @@ TEST(SparseMatrixOpsTest, TransposeGivesEigenTranspose)
 	Parallelism::SetNThreads(0);
 }
 
+// MultiplyInto() (y = A x and y += A x, the rows split statically: the transfers and A x of the solve) gives Eigen's
+// sparse matrix-vector product bit for bit, in double and in single precision, parallel from 20000 non-zeros
+template <typename T>
+static void CheckMultiplyInto(const SparseMatrixOf<T>& A)
+{
+	std::mt19937 gen(9);
+	std::uniform_real_distribution<double> value(-1, 1);
+	VectorOf<T> x(A.cols());
+	VectorOf<T> y0(A.rows());
+	for (BigNumber j = 0; j < x.rows(); j++)
+		x[j] = (T)value(gen);
+	for (BigNumber i = 0; i < y0.rows(); i++)
+		y0[i] = (T)value(gen);
+	VectorOf<T> expected = A * x;
+	VectorOf<T> expectedAdd = y0;
+	expectedAdd.noalias() += A * x;
+	for (int nThreads : NThreads)
+	{
+		Parallelism::SetNThreads(nThreads);
+		VectorOf<T> y;
+		SparseMatrixOps::MultiplyInto(A, x, y);
+		VectorOf<T> yAdd = y0;
+		SparseMatrixOps::MultiplyInto(A, x, yAdd, true);
+		EXPECT_TRUE(y.rows() == A.rows() && std::memcmp(y.data(), expected.data(), y.rows() * sizeof(T)) == 0) << A.rows() << " rows, " << nThreads << " threads";
+		EXPECT_TRUE(std::memcmp(yAdd.data(), expectedAdd.data(), yAdd.rows() * sizeof(T)) == 0) << A.rows() << " rows, " << nThreads << " threads, y += A x";
+	}
+	Parallelism::SetNThreads(0);
+}
+
+TEST(SparseMatrixOpsTest, MultiplyIntoGivesEigenProduct)
+{
+	if (!EIGEN_VERSION_AT_LEAST(3, 4, 90))
+		GTEST_SKIP() << "MultiplyInto() sums as Eigen 5 (two sums per row), not as Eigen 3.4";
+	for (auto [n, m] : { std::pair<BigNumber, BigNumber>(6000, 2500), std::pair<BigNumber, BigNumber>(300, 200) })
+	{
+		SparseMatrix A = RandomMatrix(n, m, 13, 10); // 66000 and 3300 non-zeros, rows of odd and even lengths
+		CheckMultiplyInto<double>(A);
+		CheckMultiplyInto<float>(SparseMatrixOps::Cast<float>(A));
+	}
+}
+
 // The library's conversion of a compressed column-major input: Transpose() of its arrays read as row-major (a map of
 // its transpose) gives the matrix of Eigen's conversion
 TEST(SparseMatrixOpsTest, TransposeOfColumnMajorArraysGivesEigenConversion)
