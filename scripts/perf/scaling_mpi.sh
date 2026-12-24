@@ -1,6 +1,7 @@
 #!/bin/bash
 # Scaling of the distributed U-AMG (MPI): processes x threads per process, the processes bound to their cores (MPICH's
-# -bind-to core:<threads>), elapsed setup and solve times (best of 2) and iterations. Run nothing else meanwhile.
+# -bind-to core:<threads>), elapsed setup and solve times (best of REPS, default 2) and iterations. Run nothing else
+# meanwhile.
 # Mind the memory: PERFORMANCE.md "Distributed memory (MPI)" gives the peak per process of the program.
 #
 # Usage (from build-mpi/, conda env activated): scaling_mpi.sh <output dir> <arguments of fhhos4...>
@@ -23,7 +24,7 @@ for config in $CONFIGS; do
 		bind=user:$(for ((r = 0; r < np; r++)); do echo "${cores[@]:r*th:th}" | tr ' ' '+'; done | paste -sd,)
 	fi
 	best_setup=999999; best_solve=999999
-	for rep in 1 2; do
+	for rep in $(seq ${REPS:-2}); do
 		log="$OUT/np${np}_t${th}_r${rep}.log"
 		OMP_NUM_THREADS=$th timeout ${TIMEOUT:-1800} mpiexec -n $np -bind-to $bind ${WRAPPER:-} ./bin/fhhos4 "${ARGS[@]}" > "$log" 2>&1
 		# The rows of the table after the solve: "Setup | CPU | Elapsed | ...", "Solving | ..."

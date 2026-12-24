@@ -6,7 +6,8 @@
 #PBS -j oe
 # fhhos4 on a node of a cluster without internet: unpacks the env, builds, runs ctest, then measures U-AMG through the
 # library: strong and weak scaling, the threads bound to their cores, the cores on one socket or two, -march=native, the
-# node's memory bandwidth; on several nodes (select=<nodes>:..., place=scatter), MPI across them. Writes the logs in
+# node's memory bandwidth, threads against processes on the large cases, the NUMA placement; on several nodes
+# (select=<nodes>:..., place=scatter), MPI across them, over UCX and over TCP. Writes the logs in
 # <base>/results/<name>-<job>/ (a few MB; scripts/cluster/collect.sh archives them to bring back). Deletes nothing: the
 # env, the builds and the meshes stay in <base> for the next jobs (each step reuses what is there).
 #
@@ -18,6 +19,7 @@
 # there too: each step runs on this tree, then on each of them, in the same job (the same node: versions compared on
 # equal terms; their results in results/<other>-<job>). QUICK=1: small cases on at most 4 cores (a test without PBS:
 # QUICK=1 bash scripts/cluster/run.pbs). On one node, mpiexec launches by fork; on several, as MPICH finds (PBS_NODEFILE).
+# REPS: the runs of each configuration of the steps threads and numa (default 3; the others: 2).
 set -u
 cd "${PBS_O_WORKDIR:-.}" || exit 1
 SRC=$(pwd -P)
@@ -40,12 +42,14 @@ SOLVER="-s fcglibuamg"
 CUBE="-geo cube -mesh tetra"
 if [ "$QUICK" = 1 ]; then
 	MAX=4; BUILD_JOBS=${BUILD_JOBS:-1}; CTEST_ARGS=${CTEST_ARGS:--R MPI_np}
-	STRONG=("-k 0 -n 8" "-k 2 -n 4"); LARGE=("-k 0 -n 12"); WEAK_N0=6
+	STRONG=("-k 0 -n 8" "-k 2 -n 4"); LARGE=("-k 0 -n 12"); WEAK_N0=6; THREADS_CASES=("-k 0 -n 12" "-k 2 -n 6")
+	export FHHOS4_NUMA_MIN_MB=0.05 # the placement report of the instrumented trees (Prof.h) on small arrays too
 else
 	MAX=32; BUILD_JOBS=${BUILD_JOBS:-16}; CTEST_ARGS=${CTEST_ARGS:-}
 	# The laptop's (PERFORMANCE.md, "Distributed memory"), then 2-3M unknowns: 60-80k per core on 32.
-	STRONG=("-k 0 -n 32" "-k 2 -n 12"); LARGE=("-k 0 -n 64" "-k 2 -n 32"); WEAK_N0=16
+	STRONG=("-k 0 -n 32" "-k 2 -n 12"); LARGE=("-k 0 -n 64" "-k 2 -n 32"); WEAK_N0=16; THREADS_CASES=("${LARGE[@]}")
 fi
+REPS=${REPS:-3}
 
 # The first CPU of each physical core of the job (its affinity), as "<NUMA node> <CPU>", by node then CPU.
 cores() {
@@ -71,6 +75,7 @@ NCORES=$(echo "$CORE_LINES" | wc -l)
 while [ $MAX -gt $NCORES ]; do MAX=$((MAX / 2)); done
 COMPACT=$(echo "$CORE_LINES" | head -$MAX | cut -d' ' -f2 | xargs)
 SPREAD=$(echo "$CORE_LINES" | spread $((MAX / 2)) | xargs)
+NUMA_NODES=$(echo "$CORE_LINES" | head -$MAX | cut -d' ' -f1 | sort -un | paste -sd,) # those of the cores used
 
 # processes,threads on 1 to $1 cores: threads alone, processes alone, then both on all the cores.
 configs() {
@@ -81,11 +86,11 @@ configs() {
 	echo "${list[@]}"
 }
 # scale <directory in the results> <CPUs, or "": -bind-to core> <configs> <fhhos4 arguments...>, in $BIN_DIR (default:
-# the build).
+# the build); SCALE_REPS runs of each configuration (default 2), WRAPPER before fhhos4 (default: GNU time's memory).
 scale() {
 	local dir=$OUT/$1 cpus=$2 list=$3
 	shift 3
-	(cd "${BIN_DIR:-$BUILD_TREE}" && CORES="$cpus" CONFIGS="$list" WRAPPER="time -f maxrss_kB=%M" TIMEOUT=1200 \
+	(cd "${BIN_DIR:-$BUILD_TREE}" && CORES="$cpus" CONFIGS="$list" WRAPPER="${WRAPPER:-time -f maxrss_kB=%M}" REPS=${SCALE_REPS:-2} TIMEOUT=1200 \
 		"$SRC/scripts/perf/scaling_mpi.sh" "$dir" "$@" $SOLVER)
 }
 tag() { echo "$*" | sed 's/.*-k \([0-9]*\) -n \([0-9]*\).*/k\1n\2/'; }
@@ -107,7 +112,9 @@ step_machine() {
 	echo "== os"; uname -a; cat /etc/os-release; ldd --version | head -1; ulimit -a
 	echo "== load (other jobs on the node are noise)"; uptime; top -bn1 | head -25
 	echo "== env"; gcc --version | head -1; cmake --version | head -1; mpichversion | head -4
-	echo "== profiling tools"; command -v numactl perf likwid-perfctr; cat /proc/sys/kernel/perf_event_paranoid
+	echo "== profiling tools"; command -v numactl perf likwid-perfctr ucx_info; cat /proc/sys/kernel/perf_event_paranoid
+	numactl -H; perf list 2>/dev/null | grep -i -E 'fills_from_sys|dram|remote' | head -40
+	true
 }
 step_build() {
 	cmake -S "$SRC" -B "$BUILD_TREE" -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_PROGRAM=ON -DENABLE_MPI=ON \
@@ -174,25 +181,83 @@ step_sockets() {
 		scale sockets/$(tag $case) "$SPREAD" "1,$MAX 2,$((MAX / 2)) $MAX,1" $CUBE $case
 	done
 }
-# Several nodes: the nodes and their network, MPI across them (MPICH's choice of provider, then OFI over TCP if it
-# fails), then the cases of large and of weak on one node against all of them, one process per core (-bind-to core).
+# Several nodes: the nodes and their network, then over UCX (MPICH's default netmod: InfiniBand if UCX finds it) and over
+# OFI's TCP, each if its probe runs: the cases of large and of weak on one node against all of them, one process per
+# core (-bind-to core), and the coarse matrix gathered on the process 0 (-reproducibility on-fixed-nthreads) against
+# MUMPS on all. One thread per process (OMP_NUM_THREADS=1, the probe too: job 3113389's ran MAX each).
 step_nodes() {
 	[ "$NODES" -gt 1 ] || { echo "skipped: one node"; return 0; }
-	local total=$((NODES * MAX)) case p n
+	local total=$((NODES * MAX)) net
 	echo "== nodes"; sort "$PBS_NODEFILE" | uniq -c
 	echo "== network"; ip -br addr; ls /sys/class/infiniband 2>/dev/null; command -v fi_info && fi_info -l
+	command -v ucx_info && { ucx_info -v; ucx_info -d | grep -E '^#|Transport|Device' | head -80; }
 	echo "== one process per node"
 	mpiexec -n $NODES -ppn 1 bash -c 'echo $(hostname): $(grep Cpus_allowed_list /proc/self/status), $(nproc) CPUs'
-	if ! (cd "$BUILD_TREE" && MPIR_CVAR_DEBUG_SUMMARY=1 timeout 600 mpiexec -n $total ./bin/fhhos4 $CUBE -k 0 -n 8 $SOLVER); then
-		echo "== again with OFI over TCP"
-		export MPIR_CVAR_CH4_NETMOD=ofi FI_PROVIDER=tcp
-		(cd "$BUILD_TREE" && timeout 600 mpiexec -n $total ./bin/fhhos4 $CUBE -k 0 -n 8 $SOLVER) || return 1
-	fi
-	for case in "${LARGE[@]}"; do scale nodes/$(tag $case) "" "$MAX,1 $total,1" $CUBE $case; done
-	for p in $MAX $total; do
-		n=$(awk -v n0=$WEAK_N0 -v p=$p 'BEGIN { printf "%d", n0 * p^(1/3) + 0.5 }')
-		scale nodes/weak_p${p}_n$n "" "$p,1" $CUBE -k 1 -n $n
+	export OMP_NUM_THREADS=1
+	for net in ucx tcp; do
+		(
+			[ $net = tcp ] && export MPIR_CVAR_CH4_NETMOD=ofi FI_PROVIDER=tcp
+			local case p n
+			echo "== probe over $net"
+			(cd "$BUILD_TREE" && MPIR_CVAR_DEBUG_SUMMARY=1 timeout 300 mpiexec -n $total ./bin/fhhos4 $CUBE -k 0 -n 8 $SOLVER) ||
+				{ echo "== $net: the probe failed"; exit 1; }
+			for case in "${LARGE[@]}"; do scale nodes-$net/$(tag $case) "" "$MAX,1 $total,1" $CUBE $case; done
+			for p in $MAX $total; do
+				n=$(awk -v n0=$WEAK_N0 -v p=$p 'BEGIN { printf "%d", n0 * p^(1/3) + 0.5 }')
+				scale nodes-$net/weak_p${p}_n$n "" "$p,1" $CUBE -k 1 -n $n
+			done
+			scale nodes-$net/$(tag ${LARGE[0]})_gathered "" "$MAX,1 $total,1" $CUBE ${LARGE[0]} -reproducibility on-fixed-nthreads
+		) || echo "== $net: exit $?"
 	done
+}
+# Threads against processes on the large cases (Next ideas: the NUMA placement of the solve, the aggregation on many
+# threads, the setup on few processes of many threads), the threads bound to their cores; REPS runs of each. k=2: not
+# on 1 x MAX/4 (the program's assembly; its aggregation is small).
+step_threads() {
+	local list0 list2
+	list0=$(echo "1,$((MAX / 4)) 1,$((MAX / 2)) 1,$MAX 2,$((MAX / 2)) 4,$((MAX / 4)) $MAX,1" | tr ' ' '\n' | awk '!seen[$0]++' | xargs)
+	list2=$(echo "$list0" | cut -d' ' -f2-)
+	export OMP_PLACES=cores OMP_PROC_BIND=close
+	SCALE_REPS=$REPS scale threads/$(tag ${THREADS_CASES[0]}) "$COMPACT" "$list0" $CUBE ${THREADS_CASES[0]}
+	SCALE_REPS=$REPS scale threads/$(tag ${THREADS_CASES[1]}) "$COMPACT" "$list2" $CUBE ${THREADS_CASES[1]}
+	unset OMP_PLACES OMP_PROC_BIND
+}
+# 1 x MAX, the threads bound: the pages interleaved over the NUMA nodes of the job (numactl: if the gap of 1 x MAX to
+# MAX x 1 closes, it was the placement), then the default placement and the interleaved one under perf stat, the fills of
+# the data cache from the DRAM of the other node against this node's (if perf and its AMD events are there). The
+# instrumented trees print where the pages of the solve's arrays are (Prof.h's NUMA table) in every run of the job.
+step_numa() {
+	[ -n "$NUMA_NODES" ] || { echo "skipped: no NUMA node found"; return 0; }
+	command -v numactl > /dev/null || { echo "skipped: no numactl"; return 0; }
+	local case events wrapper
+	echo "== the job's NUMA nodes: $NUMA_NODES"
+	export OMP_PLACES=cores OMP_PROC_BIND=close
+	for case in "${THREADS_CASES[@]}"; do
+		WRAPPER="numactl --interleave=$NUMA_NODES time -f maxrss_kB=%M" SCALE_REPS=$REPS scale numa/interleave_$(tag $case) "$COMPACT" "1,$MAX" $CUBE $case
+	done
+	events=$(perf list 2>/dev/null | grep -o -E '\bls_(dmnd|any)_fills_from_sys\.[a-z0-9_]+' | sort -u | sed 's/$/:u/' | paste -sd,)
+	if [ -n "$events" ] && perf stat -e "${events%%,*}" true > /dev/null 2>&1; then
+		for case in "${THREADS_CASES[@]}"; do
+			WRAPPER="perf stat -x, -e $events time -f maxrss_kB=%M" SCALE_REPS=1 scale numa/perf_$(tag $case) "$COMPACT" "1,$MAX" $CUBE $case
+			WRAPPER="numactl --interleave=$NUMA_NODES perf stat -x, -e $events time -f maxrss_kB=%M" SCALE_REPS=1 scale numa/perf_interleave_$(tag $case) "$COMPACT" "1,$MAX" $CUBE $case
+		done
+	else
+		echo "perf stat skipped: events '$events'"; perf stat -e cycles:u true 2>&1 | tail -3
+	fi
+	unset OMP_PLACES OMP_PROC_BIND
+}
+# The threshold of the parallel aggregation order (CoarseningPass::ParallelOrderMinLevelSize, 1024: threads above) on
+# 1 x MAX, k=0: 256 and 4096 (1024 in step threads), read from FHHOS4_PARALLEL_ORDER_MIN by the instrumented trees that
+# have it.
+step_threshold() {
+	grep -q FHHOS4_PARALLEL_ORDER_MIN "$SRC/src/Solver/Multigrid/UncondensedAMG/CoarseningPass.h" ||
+		{ echo "skipped: no FHHOS4_PARALLEL_ORDER_MIN in this tree"; return 0; }
+	local v
+	export OMP_PLACES=cores OMP_PROC_BIND=close
+	for v in 256 4096; do
+		FHHOS4_PARALLEL_ORDER_MIN=$v scale threshold/$(tag ${THREADS_CASES[0]})_$v "$COMPACT" "1,$MAX" $CUBE ${THREADS_CASES[0]}
+	done
+	unset OMP_PLACES OMP_PROC_BIND
 }
 step_native() {
 	cmake -S "$SRC" -B "$BUILD_TREE-native" -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_PROGRAM=ON -DENABLE_MPI=ON \
