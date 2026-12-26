@@ -49,7 +49,12 @@ creates its threads at each of MUMPS's small calls, see `PERFORMANCE.md`). Build
   MUMPS's factorization and solves, only when OpenBLAS's exported flag `blas_is_num_threads_set_explicitly` says the
   client set it: setting it marks it set for good); each process gives its rows of the matrix and of the
   right-hand side; the solution, as MUMPS distributes it, goes to the owners of its rows by an `IndexMap` whose ghosts
-  are the rows held for other processes, built at the first solve; `INFOG(1) = -9`, its estimate of its working space
+  are the rows held for other processes, built at the first solve; MUMPS on `ceil(N_c / MaxRowsPerProcess)` processes
+  (`MUMPSProcesses()`; the library's `CoarseSolverMaxRowsPerProcess`, the program's `-coarse-solver-max-rows-per-proc`,
+  default 20000; 0: all of them): the processes split into as many groups of consecutive ones (`MPI_Comm_split()`), the
+  rows of each group gathered on its root by `GatheredOnRoot` (its constructor with a group), MUMPS on the roots'
+  communicator, each solve's right-hand side gathered on the roots and its solution scattered back;
+  `INFOG(1) = -9`, its estimate of its working space
   too small, e.g. MUMPS 5.7.3 on 3 processes: `ICNTL(14)` doubled and the factorization again, up to 4 times; not
   deterministic on several processes, the solutions differ at the rounding level from run to run)), but in the
   reproducible modes (ADR-0024; `EigenSparseCholesky`/`EigenSparseLU` created with `gathered` from

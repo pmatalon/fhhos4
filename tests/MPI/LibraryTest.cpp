@@ -585,6 +585,27 @@ TEST(DistributedLibrary, MinRowsPerProcess)
 	EXPECT_EQ(levels(1000, (int)system.Faces->GlobalSize), 1);
 }
 
+// CoarseSolverMaxRowsPerProcess: MUMPS on one process by default here (fewer than 1000 coarse rows), on all with 0 or
+// 1, with the same solution up to the rounding; a negative value refused
+TEST(DistributedLibrary, CoarseSolverMaxRowsPerProcess)
+{
+	if (World().Size() == 1)
+		GTEST_SKIP() << "several processes";
+	auto solution = [](int maxRowsPerProcess, bool onOneProcess)
+	{
+		testing::internal::CaptureStdout();
+		Vector x = DistributedSolution(0, false, [maxRowsPerProcess](fhhos4::Solver& s) { s.CoarseSolverMaxRowsPerProcess = maxRowsPerProcess; s.Verbosity = 3; });
+		string log = testing::internal::GetCapturedStdout();
+		if (World().IsRoot())
+			EXPECT_EQ(log.find("MUMPS on 1 of " + to_string(World().Size()) + " processes") != string::npos, onOneProcess) << maxRowsPerProcess;
+		return x;
+	};
+	Vector onOne = solution(fhhos4::Solver().CoarseSolverMaxRowsPerProcess, true);
+	for (int maxRowsPerProcess : { 0, 1 })
+		EXPECT_LE((solution(maxRowsPerProcess, false) - onOne).norm(), 1e-8 * onOne.norm()) << maxRowsPerProcess;
+	EXPECT_THROW(DistributedSolution(0, false, [](fhhos4::Solver& s) { s.CoarseSolverMaxRowsPerProcess = -1; }), fhhos4::Error);
+}
+
 // The inputs are checked on all the processes: an error on one of them is an error on all of them
 TEST(DistributedLibrary, CollectiveErrors)
 {

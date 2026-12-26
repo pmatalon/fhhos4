@@ -429,9 +429,16 @@ namespace fhhos4
 		// on average (0: only CoarseMatrixMaxRows): the aggregates stay within each process, so on many processes the
 		// coarsest matrix cannot reach CoarseMatrixMaxRows, and the last levels would have a few rows per process.
 		int MinRowsPerProcess = 50;
+		// On several processes, the coarsest matrix is factorized and solved by MUMPS on as few processes as keep at most
+		// this many of its rows on each (by default, one process up to 20000 rows), each gathering the rows of a group of
+		// consecutive processes: MUMPS's solves on many processes cost more in communication than they save. 0: MUMPS on
+		// all the processes. Not negative. Not in the reproducible modes (Reproducibility), where the coarsest matrix is
+		// gathered on the process of rank 0.
+		int CoarseSolverMaxRowsPerProcess = 20000;
 #endif
 		// Solver of the coarsest level. Default: Cholesky for a symmetric matrix, LU otherwise. On several processes:
-		// MUMPS's, or, in the reproducible modes (Reproducibility), the matrix gathered on the process of rank 0.
+		// MUMPS's (CoarseSolverMaxRowsPerProcess), or, in the reproducible modes (Reproducibility), the matrix gathered on
+		// the process of rank 0.
 		fhhos4::CoarseSolver CoarseSolver = fhhos4::CoarseSolver::Default;
 		// Mixed precision: the matrices of the levels of the AMG (operators, transfers, smoothers) stored and its cycles
 		// run in single precision (float), but the coarsest solve: half the memory of the levels, faster cycles. The setup

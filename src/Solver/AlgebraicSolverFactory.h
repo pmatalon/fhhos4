@@ -37,14 +37,15 @@ public:
 
 		// On several processes, MUMPS's factorizations, or in the reproducible modes the matrix gathered on the process 0
 		bool gathered = args.Solver.Reproducibility != ReproducibilityMode::None;
+		int mumpsMaxRowsPerProcess = args.Solver.CoarseSolverMaxRowsPerProcess;
 		if (args.Solver.SolverCode.compare("lu") == 0)
-			solver = new EigenSparseLU(gathered);
+			solver = new EigenSparseLU(gathered, mumpsMaxRowsPerProcess);
 		else if (args.Solver.SolverCode.compare("ch") == 0)
-			solver = new EigenSparseCholesky(gathered);
+			solver = new EigenSparseCholesky(gathered, mumpsMaxRowsPerProcess);
 		else if (args.Solver.SolverCode.compare("mumpslu") == 0)
-			solver = new MUMPSSolver(false);
+			solver = new MUMPSSolver(false, mumpsMaxRowsPerProcess);
 		else if (args.Solver.SolverCode.compare("mumpsch") == 0)
-			solver = new MUMPSSolver(true);
+			solver = new MUMPSSolver(true, mumpsMaxRowsPerProcess);
 		else if (args.Solver.SolverCode.compare("j") == 0)
 			solver = new BlockJacobi(1, args.Solver.RelaxationParameter);
 		else if (args.Solver.SolverCode.compare("gs") == 0)
@@ -246,6 +247,7 @@ public:
 		argsCoarseSolver.Solver.Tolerance = args.Solver.Tolerance;
 		argsCoarseSolver.Solver.PrintIterationResults = false;
 		argsCoarseSolver.Solver.Reproducibility = args.Solver.Reproducibility;
+		argsCoarseSolver.Solver.CoarseSolverMaxRowsPerProcess = args.Solver.CoarseSolverMaxRowsPerProcess;
 		argsCoarseSolver.Actions.Export.MultigridIterationVectors = args.Actions.Export.MultigridIterationVectors;
 		if (Utils::EndsWith(args.Solver.MG.CoarseSolverCode, "aggregamg"))
 		{

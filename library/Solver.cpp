@@ -528,6 +528,10 @@ namespace fhhos4
 				Utils::FatalError("fhhos4::Solver: KCycleMinimumOperatorReduction must be >= 0, got " + to_string(s.KCycleMinimumOperatorReduction) + ".");
 			if (!(s.L1Theta >= 0))
 				Utils::FatalError("fhhos4::Solver: L1Theta must be >= 0, got " + to_string(s.L1Theta) + ".");
+#if FHHOS4_MPI
+			if (s.CoarseSolverMaxRowsPerProcess < 0)
+				Utils::FatalError("fhhos4::Solver: CoarseSolverMaxRowsPerProcess must be >= 0 (0: MUMPS on all the processes), got " + to_string(s.CoarseSolverMaxRowsPerProcess) + ".");
+#endif
 		}
 
 		// The sizes and structure of the inputs, against the dimension and the degrees. A_FT: null if the matrix is
@@ -617,6 +621,7 @@ namespace fhhos4
 			mg.MatrixMaxSizeForCoarsestLevel = s.CoarseMatrixMaxRows;
 #if FHHOS4_MPI
 			mg.MinRowsPerProcess = s.MinRowsPerProcess;
+			args.Solver.CoarseSolverMaxRowsPerProcess = s.CoarseSolverMaxRowsPerProcess;
 #endif
 			mg.CoarseSolverCode = LibraryParameters::ProgramCoarseSolver(CoarseSolver, Symmetric);
 			mg.UAMGMixedPrecision = s.MixedPrecision;

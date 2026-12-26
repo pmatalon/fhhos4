@@ -2,6 +2,7 @@
 #include <limits>
 #include <numeric>
 #include "../Solver.h"
+#include "GatheredOnRoot.h"
 using namespace std;
 
 #ifdef MUMPS_ENABLED
@@ -45,18 +46,33 @@ public:
 
 // MUMPS's sparse factorization (analysis and factorization in the setup, a solve per Solve()): LDL^T without pivoting
 // of a symmetric positive definite matrix (SPD: MUMPS's SYM=1, from its lower triangle), LU otherwise (SYM=0). On
-// several processes (the coarse solver of U-AMG), nothing is gathered: each process gives its rows of the matrix and of
-// the right-hand side, MUMPS factorizes on all of them, and each process gets back its rows of the solution.
+// several processes (the coarse solver of U-AMG), each process gives its rows of the matrix and of the right-hand side
+// to MUMPS and gets back its rows of the solution. MUMPS runs on as few of them as keep at most MaxRowsPerProcess rows
+// on each (MUMPSProcesses()): the processes are split into groups of consecutive ones, whose rows are gathered on the
+// root of each group (GatheredOnRoot), and MUMPS runs on the roots only; on all of them if that takes them all.
 class MUMPSSolver : public Solver
 {
 public:
 	const bool SPD;
+	// On several processes: the most rows of the matrix per process of MUMPS (0: MUMPS on all the processes). Its solve
+	// is latency-bound: one process up to ~12k rows beat 2 to 4 on 4 nodes over TCP (PERFORMANCE.md, 2026-12-26).
+	int MaxRowsPerProcess;
 
 private:
 	DMUMPS_STRUC_C _id = {};
 	bool _initialized = false;
 	Communicator _self; // the processes of a matrix that is not distributed: this one
-	const Communicator* _comm = nullptr;
+	const Communicator* _comm = nullptr; // MUMPS's processes
+	// MUMPS on fewer processes than the matrix's: the groups (0: none), the group of this process, the roots of the
+	// groups (on the roots only), and the rows of the group gathered on its root
+	int _nGroups = 0;
+#ifdef MPI_ENABLED
+	MPI_Comm _groupComm = MPI_COMM_NULL;
+	MPI_Comm _rootsComm = MPI_COMM_NULL;
+#endif
+	unique_ptr<Communicator> _group;
+	unique_ptr<Communicator> _roots;
+	unique_ptr<GatheredOnRoot> _gathered;
 	GlobalNumber _firstRow = 0;
 	// The entries of the rows of the process (1-based global numbers; the lower triangle if SPD), read by the setup
 	vector<MUMPS_INT> _irn, _jcn;
@@ -75,14 +91,17 @@ private:
 	vector<BigNumber> _solutionPositions;
 
 public:
-	explicit MUMPSSolver(bool spd) : Solver(), SPD(spd) {}
+	MUMPSSolver(bool spd, int maxRowsPerProcess) : Solver(), SPD(spd), MaxRowsPerProcess(maxRowsPerProcess) {}
 
 	MUMPSSolver(const MUMPSSolver&) = delete; // MUMPS keeps pointers to the arrays
 	MUMPSSolver& operator=(const MUMPSSolver&) = delete;
 
 	void Serialize(ostream& os) const override
 	{
-		os << (SPD ? "LDL^T" : "LU") << " factorization (MUMPS)";
+		os << (SPD ? "LDL^T" : "LU") << " factorization (MUMPS";
+		if (_nGroups > 0)
+			os << " on " << _nGroups << " processes, each the root of a group of consecutive processes whose rows it gathers";
+		os << ")";
 	}
 
 	void Setup(const SparseMatrix& A) override
@@ -94,13 +113,69 @@ public:
 	// Collective
 	void Setup(const DistributedMatrix& A) override
 	{
-		Factorize(A.GlobalColumns(), A.RowMap->Begin * A.RowBlockSize, A.GlobalRows(), A.Comm());
+		Release();
+		int processes = MUMPSProcesses(A.GlobalRows(), A.Comm());
+#ifdef MPI_ENABLED
+		if (processes < A.Comm().Size())
+			SetupOnGroupRoots(A, processes);
+		else
+#endif
+			Factorize(A.GlobalColumns(), A.RowMap->Begin * A.RowBlockSize, A.GlobalRows(), A.Comm());
 		this->Matrix = &A.Diag;
 		this->Distributed = &A;
 	}
 
 	// b: the rows of the process. Collective.
 	Vector Solve(const Vector& b) override
+	{
+		this->SolvingComputationalWork = 0;
+		if (_gathered)
+			return _gathered->SolveWith(b, [this](const Eigen::Map<const Vector>& rows) { return SolveRowsGivenToMUMPS(rows); });
+		return SolveRowsGivenToMUMPS(b);
+	}
+
+	~MUMPSSolver()
+	{
+		Release();
+	}
+
+private:
+	// The processes of MUMPS for a matrix of n rows on those of comm: ceil(n / MaxRowsPerProcess), at least 1, at most
+	// all of them (all if MaxRowsPerProcess is 0). Collective: the same count on all the processes, even if a client set
+	// MaxRowsPerProcess differently on some.
+	int MUMPSProcesses(GlobalNumber n, const Communicator& comm) const
+	{
+		GlobalNumber processes = comm.Size();
+		if (MaxRowsPerProcess > 0)
+			processes = clamp<GlobalNumber>((n + MaxRowsPerProcess - 1) / MaxRowsPerProcess, 1, comm.Size());
+		return (int)comm.Max(processes);
+	}
+
+#ifdef MPI_ENABLED
+	// The processes of A in nGroups groups of consecutive ones, of nearly the same size, the rows of each group gathered
+	// on its root (rows in rank order: the roots' rows are contiguous), MUMPS on the roots. Collective.
+	void SetupOnGroupRoots(const DistributedMatrix& A, int nGroups)
+	{
+		const Communicator& comm = A.Comm();
+		int group = (int)((BigNumber)comm.Rank() * nGroups / comm.Size());
+		MPI_Comm_split(comm.Comm(), group, comm.Rank(), &_groupComm);
+		_group = make_unique<Communicator>(_groupComm);
+		MPI_Comm_split(comm.Comm(), _group->IsRoot() ? 0 : MPI_UNDEFINED, comm.Rank(), &_rootsComm);
+		if (_rootsComm != MPI_COMM_NULL)
+			_roots = make_unique<Communicator>(_rootsComm);
+		_nGroups = nGroups;
+		GlobalNumber n = A.GlobalRows();
+		if (comm.IsRoot())
+			Utils::Log() << "\tCoarse solver: MUMPS on " << nGroups << " of " << comm.Size() << " processes (" << n << " rows)" << endl;
+		_gathered = make_unique<GatheredOnRoot>(A, *_group, [&](const Eigen::Map<const GlobalColumnsMatrix>& rows, GlobalNumber firstRow)
+		{
+			Factorize(rows, firstRow, n, *_roots);
+		});
+	}
+#endif
+
+	// b: the rows this process gives to MUMPS (_firstRow on). Collective on MUMPS's processes.
+	Vector SolveRowsGivenToMUMPS(const Eigen::Ref<const Vector>& b)
 	{
 		BigNumber n = b.rows();
 		copy(b.data(), b.data() + n, _rhs.begin());
@@ -127,16 +202,9 @@ public:
 		for (MUMPS_INT p = 0; p < _nSolution; p++)
 			x[_solutionPositions[p]] = _solution[p];
 		_solutionMap->AddGhostsToOwners(x.data() + n, x.data(), 1);
-		this->SolvingComputationalWork = 0;
 		return x.head(n);
 	}
 
-	~MUMPSSolver()
-	{
-		Terminate();
-	}
-
-private:
 	// The matrix of size n, of which the process has the rows [firstRow, firstRow + rows.rows()) (global columns), on the
 	// processes of comm. Collective.
 	template <class Matrix>
@@ -239,6 +307,25 @@ private:
 		}
 		_initialized = false;
 	}
+
+	// Releases MUMPS and the groups (collective)
+	void Release()
+	{
+		Terminate();
+		_gathered.reset();
+		_roots.reset();
+		_group.reset();
+		_nGroups = 0;
+#ifdef MPI_ENABLED
+		if (!Communicator::Finalized())
+		{
+			if (_rootsComm != MPI_COMM_NULL)
+				MPI_Comm_free(&_rootsComm);
+			if (_groupComm != MPI_COMM_NULL)
+				MPI_Comm_free(&_groupComm);
+		}
+#endif
+	}
 };
 
 #else
@@ -248,8 +335,9 @@ class MUMPSSolver : public Solver
 {
 public:
 	const bool SPD;
+	int MaxRowsPerProcess;
 
-	explicit MUMPSSolver(bool spd) : Solver(), SPD(spd)
+	MUMPSSolver(bool spd, int maxRowsPerProcess) : Solver(), SPD(spd), MaxRowsPerProcess(maxRowsPerProcess)
 	{
 		Utils::FatalError("fhhos4 is compiled without MUMPS: reconfigure it with -DENABLE_MUMPS=ON (or ENABLE_MPI=ON), or choose another coarse solver.");
 	}

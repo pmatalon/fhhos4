@@ -210,6 +210,33 @@ step_nodes() {
 		) || echo "== $net: exit $?"
 	done
 }
+# The coarse solve on fewer processes, the large cases on one process per core, from one node to all of them (OFI over
+# TCP on several: the probe over UCX hangs in MUMPS's setup, job 3232854). -coarse-solver-max-rows-per-proc R: MUMPS on
+# ceil(N_c / R) processes, each the root of a group of consecutive ones whose rows it gathers ("all": 0, MUMPS on all the
+# processes, the default before 2026-12-26; 1000000000: on the process 0); then
+# the matrix gathered on the process 0 and factorized by Eigen (-reproducibility on-fixed-nthreads); then on all the
+# nodes, a larger coarsest level (-min-rows-per-proc 200 instead of 50). Each log gives N_c and P_c ("Coarse solver:
+# MUMPS on ...", when fewer) and the coarse solve's time in the solve ("Coarse solve"). First, whether the nodes could
+# use InfiniBand (ib0 and mlx5_0: the env's UCX saw only tcp on 2026-12-23, rc_mlx5 and dc_mlx5 on 2026-12-26).
+step_coarse() {
+	local total=$(((NODES > 0 ? NODES : 1) * MAX)) case list="" p r # no PBS_NODEFILE (QUICK): one node
+	for ((p = MAX; p <= total; p *= 2)); do list+=" $p,1"; done
+	echo "== InfiniBand"; ls /sys/class/infiniband 2>/dev/null; command -v ibv_devices ibv_devinfo fi_info
+	ibv_devinfo 2>&1 | head -20; ls /etc/libibverbs.d /usr/lib64/libibverbs 2>&1 | head -20
+	ls "$ENV_DIR"/lib/ucx "$ENV_DIR"/etc/libibverbs.d "$ENV_DIR"/lib/libibverbs 2>&1
+	ucx_info -d 2>&1 | grep -E 'Transport|Device' | sort -u
+	[ "$NODES" -gt 1 ] && export MPIR_CVAR_CH4_NETMOD=ofi FI_PROVIDER=tcp
+	export OMP_NUM_THREADS=1
+	for case in "${LARGE[@]}"; do
+		for r in all 1000000000 10000 5000 2500 1000; do
+			scale coarse/$(tag $case)_R$r "" "$list" $CUBE $case -coarse-solver-max-rows-per-proc ${r/all/0}
+		done
+		scale coarse/$(tag $case)_gathered "" "$list" $CUBE $case -reproducibility on-fixed-nthreads
+		for r in all 5000 1000000000; do
+			scale coarse/$(tag $case)_minrows200_R$r "" "$total,1" $CUBE $case -min-rows-per-proc 200 -coarse-solver-max-rows-per-proc ${r/all/0}
+		done
+	done
+}
 # Threads against processes on the large cases (Next ideas: the NUMA placement of the solve, the aggregation on many
 # threads, the setup on few processes of many threads), the threads bound to their cores; REPS runs of each. k=2: not
 # on 1 x MAX/4 (the program's assembly; its aggregation is small).

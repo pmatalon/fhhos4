@@ -15,3 +15,16 @@ its rows and gets back those of the solution.
 - In the reproducible modes (ADR-0024, opt-in), MUMPS's solutions varying from run to run on several processes, the
   coarse matrix is gathered on the process 0 and factorized there by Eigen: the serial step this decision avoids by
   default.
+
+## Amended 2026-12-26: MUMPS on fewer processes
+
+MUMPS runs on `ceil(N_c / R)` processes of the coarsest matrix's N_c rows, not on all of them: the library's
+`CoarseSolverMaxRowsPerProcess` (R, default 20000: one process up to 20000 rows), the program's
+`-coarse-solver-max-rows-per-proc`; 0 gives back MUMPS on all the processes. The processes are split into groups of
+consecutive ones, each group's rows gathered on its root, MUMPS on the roots. Measured on 4 nodes (PERFORMANCE.md,
+2026-12-26): on all 128 processes MUMPS's coarse solve took 66% of the solve, latency-bound (a solve per visit of the
+coarse level); on one process the solve was 2.5 times faster, and one process beat 2 to 4 up to the largest coarse
+matrix measured (12k rows). The decision's point holds: no copy of the matrix on every process, and above R rows MUMPS
+spreads over more processes. The trade-off: each solve gathers the right-hand side on the roots and scatters the
+solution, whose cost grows with the processes of a group (measured up to 128). In the reproducible modes the coarse
+matrix is still gathered on the process 0 and factorized by Eigen, now close to the default (MUMPS on one process).

@@ -49,7 +49,7 @@ TEST(MUMPS, DistributedSolve)
 			SparseMatrix A = Tridiagonal(owners.GlobalSize * bs, spd);
 			BigNumber first = owners.Begin * bs, n = nOwned * bs;
 			DistributedMatrix dA = DistributedMatrix::FromGlobalColumns(rowMap, owners, A.middleRows(first, n), bs, bs);
-			MUMPSSolver solver(spd);
+			MUMPSSolver solver(spd, 0); // on all the processes
 			solver.Setup(dA);
 			Vector b = Vector::LinSpaced(A.rows(), 1.0, 2.0);
 			Vector exact = ExactSolution(A, b);
@@ -62,13 +62,53 @@ TEST(MUMPS, DistributedSolve)
 	}
 }
 
+// MUMPS on fewer processes (MaxRowsPerProcess): 1 to all of them, each the root of a group of consecutive processes
+// whose rows it gathers (the first process without a row), with blocks of 1 and 2 rows; the same solver set up again
+// for each count (the groups released and split again): each process gets its rows of the solution
+TEST(MUMPS, SolveOnGroupRoots)
+{
+	for (bool spd : { true, false })
+	{
+		for (int bs : { 1, 2 })
+		{
+			BigNumber nOwned = World().IsDistributed() && World().IsRoot() ? 0 : 20 + 7 * World().Rank();
+			IndexMap owners(World(), nOwned);
+			auto rowMap = make_shared<const IndexMap>(owners);
+			SparseMatrix A = Tridiagonal(owners.GlobalSize * bs, spd);
+			BigNumber first = owners.Begin * bs, n = nOwned * bs;
+			DistributedMatrix dA = DistributedMatrix::FromGlobalColumns(rowMap, owners, A.middleRows(first, n), bs, bs);
+			Vector b = Vector::LinSpaced(A.rows(), 1.0, 2.0);
+			Vector exact = ExactSolution(A, b);
+			MUMPSSolver solver(spd, 0);
+			for (int processes = 1; processes <= World().Size(); processes++)
+			{
+				BigNumber rowsPerProcess = (A.rows() + processes - 1) / processes;
+				solver.MaxRowsPerProcess = (int)rowsPerProcess;
+				solver.Setup(dA);
+				int expected = (int)min<BigNumber>((A.rows() + rowsPerProcess - 1) / rowsPerProcess, World().Size());
+				ostringstream description;
+				solver.Serialize(description);
+				if (expected < World().Size())
+					EXPECT_NE(description.str().find("on " + to_string(expected) + " processes"), string::npos) << description.str();
+				else
+					EXPECT_EQ(description.str().find(" processes"), string::npos) << description.str();
+				for (double factor : { 1.0, -3.0 }) // the second solve reuses the exchange of the solution
+				{
+					Vector x = solver.Solve(factor * b.segment(first, n));
+					EXPECT_LE((x - factor * exact.segment(first, n)).norm(), 1e-12 * exact.norm()) << "spd " << spd << ", bs " << bs << ", processes " << processes;
+				}
+			}
+		}
+	}
+}
+
 // The whole matrix on each process: MUMPS on this process alone
 TEST(MUMPS, SequentialSolve)
 {
 	for (bool spd : { true, false })
 	{
 		SparseMatrix A = Tridiagonal(50, spd);
-		MUMPSSolver solver(spd);
+		MUMPSSolver solver(spd, 0);
 		solver.Setup(A);
 		Vector b = Vector::LinSpaced(A.rows(), 1.0, 2.0);
 		Vector exact = ExactSolution(A, b);
@@ -90,7 +130,7 @@ TEST(MUMPS, ClientSetOpenBLASThreads)
 	BigNumber n = 400;
 	DenseMatrix dense = DenseMatrix::NullaryExpr(n, n, [n](Eigen::Index i, Eigen::Index j) { return i == j ? (double)n : 1.0 / (1 + abs(i - j)); });
 	SparseMatrix A = dense.sparseView();
-	MUMPSSolver solver(true);
+	MUMPSSolver solver(true, 0);
 	solver.Setup(A);
 	Vector b = Vector::LinSpaced(n, 1.0, 2.0);
 	EXPECT_LE((A * solver.Solve(b) - b).norm(), 1e-12 * b.norm());

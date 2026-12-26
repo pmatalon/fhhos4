@@ -12,11 +12,12 @@ private:
 	// Memory: SimplicialLDLT only keeps the factors (it makes a temporary permuted copy of the matrix in compute()).
 	Eigen::SimplicialLDLT<ColMajorSparseMatrix> _solver;
 	bool _gathered; // on several processes: the matrix gathered on the process 0 (the reproducible modes), or MUMPS's
+	int _mumpsMaxRowsPerProcess; // MUMPSSolver::MaxRowsPerProcess (0: MUMPS on all the processes)
 	unique_ptr<MUMPSSolver> _distributed;
 	unique_ptr<GatheredOnRoot> _gatheredOnRoot;
 
 public:
-	explicit EigenSparseCholesky(bool gathered = false) : Solver(), _gathered(gathered) {}
+	explicit EigenSparseCholesky(bool gathered = false, int mumpsMaxRowsPerProcess = 0) : Solver(), _gathered(gathered), _mumpsMaxRowsPerProcess(mumpsMaxRowsPerProcess) {}
 
 	void Serialize(ostream& os) const override
 	{
@@ -50,7 +51,7 @@ public:
 			_gatheredOnRoot = make_unique<GatheredOnRoot>(A, [this](const SparseMatrix& M) { Setup(M); });
 		else
 		{
-			_distributed = make_unique<MUMPSSolver>(true);
+			_distributed = make_unique<MUMPSSolver>(true, _mumpsMaxRowsPerProcess);
 			_distributed->Setup(A);
 		}
 		this->Matrix = &A.Diag;

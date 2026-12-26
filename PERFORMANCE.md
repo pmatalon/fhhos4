@@ -1562,6 +1562,11 @@ copy of the old binary, e.g. `cp bin/fhhos4 /tmp/fhhos4_before`, to compare with
   - Rejected, 2k (k+1 points, the degree of the cell mass matrix): the midpoint rule at k=0, L2 error +23% (2D) to +38%
     (3D n=16) at every h; at k=1 -0.5..+0.6%, the 3 printed digits change; `FullNeumannTest` cart k=0 fails (its L2
     error at n=32, within 1%). The iteration counts of the tests unchanged.
+- **The coarse solve on fewer MUMPS processes** (2026-12-26, the user's decision; ADR-0021 amended): MUMPS on
+  `ceil(N_c / CoarseSolverMaxRowsPerProcess)` processes (default 20000: one process up to 20000 rows; 0: all), each the
+  root of a group of consecutive processes whose rows it gathers. On 4 nodes (job 3236770, "Distributed memory (MPI)"),
+  against MUMPS on all: the solve x0.40 on 128 processes at k=0 n=64 and k=2 n=32, x0.50 / x0.62 on 64, x0.81 / x0.89
+  on 32; the setup x0.69 at k=0 on 128. On one process nothing changes.
 
 ## Distributed memory (MPI)
 
@@ -1995,6 +2000,44 @@ Cube-tet, `-s fcglibuamg`, the threads bound (`OMP_PLACES=cores OMP_PROC_BIND=cl
 - `perf stat`: no event counted (`run.pbs` cut the events' names at their digits: fixed for the next round).
 - The jobs: job 1 1 h 48 of 3 h (per tree: build 2.5 min, threads 20 min, numa 3.6 min, threshold 1.4 min), peak
   18.5 GB; job 2 11 min of 45 (5 of them the UCX probe's timeout), 26.2 GB.
+
+2026-12-26, the coarse solve on fewer processes (PBS job 3236770, `~/code/fhhos4-cluster/results/3236770`): four nodes
+`par` (be-par133, 145, 150, 152), one tree `v1.6.0-17-g3ac19224-groups` (uncommitted: MUMPS on `ceil(N_c / R)`
+processes, each the root of a group of consecutive processes whose rows it gathers, R from
+`FHHOS4_COARSE_ROWS_PER_PROCESS`; the prototype and the literature: `.scratch/mpi/issues/14-...`). Cube-tet,
+`-s fcglibuamg`, one process per core (`OMP_NUM_THREADS=1`), 32 processes per node, OFI over TCP across the nodes, best
+of 2 (identical configurations within 2%); elapsed solve, then rank 0's "Coarse solve" (s), the iterations unchanged by
+the coarse solver. N_c: the coarsest level's rows (stopped by `MinRowsPerProcess` = 50).
+
+| Case, iterations | Coarse solver (MUMPS processes) | 32 x 1 | 64 x 1 | 128 x 1 |
+|---|---|---|---|---|
+| k=0 n=64, 26 / 26 / 25; N_c 802 / 1618 / 3040 | MUMPS on all | 0.773 / 0.168 | 1.152 / 0.571 | 1.437 / 0.945 |
+| | MUMPS on one (R = 1e9) | 0.628 / 0.033 | 0.580 / 0.090 | 0.572 / 0.140 |
+| | R = 2500 (1 / 1 / 2) | 0.628 / 0.032 | 0.593 / 0.093 | 0.695 / 0.241 |
+| | R = 1000 (1 / 2 / 4) | 0.629 / 0.032 | 0.737 / 0.251 | 0.810 / 0.362 |
+| | gathered on rank 0, Eigen | 0.606 / 0.013 | 0.557 / 0.071 | 0.565 / 0.123 |
+| k=2 n=32, 33; N_c 1406 / 1459 / 1646 | MUMPS on all | 1.459 / 0.225 | 1.530 / 0.633 | 2.078 / 1.372 |
+| | MUMPS on one (R = 1e9) | 1.292 / 0.063 | 0.954 / 0.094 | 0.823 / 0.149 |
+| | R = 1000 (2) | 1.365 / 0.125 | 1.167 / 0.267 | 1.061 / 0.380 |
+| | gathered on rank 0, Eigen | 1.273 / 0.032 | 0.937 / 0.067 | 0.786 / 0.101 |
+
+- MUMPS on one process against MUMPS on all: the solve x0.81 / x0.50 / x0.40 at k=0 (32 / 64 / 128 processes), x0.89 /
+  x0.62 / x0.40 at k=2; the coarse solve x0.15 / x0.11 at 128. Even on one node (32 x 1, k=0, 802 rows), MUMPS on all
+  takes 5 times longer in the coarse solve. R = 10000 and 5000 give one process everywhere (as R = 1e9).
+- Every MUMPS process added costs, at every N_c of the round: at k=0 on 128 processes (3040 rows) the coarse solve 0.14
+  s on 1, 0.24 on 2, 0.36 on 4. Not the optimum of Buttari et al. (2.3-8.6k rows per process): there the factorization
+  dominates, on InfiniBand; here the coarse level's visits of the K-cycle (latency over TCP).
+- MUMPS on one process and Eigen on the gathered matrix (the reproducible modes): the same at k=0, the solve x1.05 with
+  MUMPS at k=2 on 128 (the coarse solve 0.149 / 0.101).
+- A larger coarsest level (`-min-rows-per-proc 200`, on 128 processes) does not pay: N_c 12375 at k=0, 10841 at k=2;
+  the solve on one MUMPS process 0.769 (x1.34 against 50) and 0.937 (x1.14), on 3 (R = 5000) 0.826 and 1.144, on all
+  1.465 and 1.862; the setup x1.9 at k=0 (0.23 -> 0.43 s). One process still beats 3 at ~11-12k rows.
+- The setup: the factorization on all 128 processes 0.123 s, on one 0.023 (k=0): the setup 0.334 -> 0.230 s.
+- With the coarse solve on one process, 32 -> 128 processes (4 nodes over TCP): the solve x0.91 at k=0, x0.64 at k=2;
+  the coarse solve still 25% / 18% of it on 128 (the gather and scatter of each visit).
+- InfiniBand: on these nodes the env's UCX lists `rc_mlx5`, `dc_mlx5`, `ud_mlx5` (devices `mlx5_0:1`, `ib0`; port
+  active): on 2026-12-23 it listed only `self` and `tcp` (other `par` nodes). This round ran over OFI's TCP.
+- The job: 35 min of 1 h 30 (build 2.7 min, MPI tests 1.3 min, the step coarse 30 min: as estimated), 32.6 GB on 4 nodes.
 
 **The reproducibility modes** (2026-11-26, ADR-0024): the cost of `-reproducibility on-any-nthreads` against `none`
 (the default), within the memory caps, plugged in, best of 2, elapsed setup / solve (s). Ratios are times with / times
@@ -2458,12 +2501,16 @@ fewer bytes read, not more parallelism.
   x 32 (32 x 1: 0.013), level 0's ten products of Eigen's `Ap.noalias() = A * p` at ~20 GB/s. `SparseMatrixOps::
   MultiplyInto()` there instead (bit for bit), and the micro-benchmark of Eigen's product against it on the cluster's 32
   threads, to find why.
+- **The coarse solve on more MUMPS processes** — the default since 2026-12-26 (`CoarseSolverMaxRowsPerProcess` = 20000,
+  Done) rests on coarse matrices of at most 12k rows over TCP. Next round: the same sweep over UCX on InfiniBand (now
+  seen by UCX) and larger N_c (8 nodes, `-min-rows-per-proc`), to find where a second MUMPS process pays and set the
+  default from it.
 - **The next cluster round** — after the round of 2026-12-23 ("Distributed memory (MPI)"), on one node, the trees
   numafix and its next version: the pre-smoother's block inverses written first by the static split; the work vectors
   in fresh memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`, an environment variable: no code); Lanczos
   with `MultiplyInto()` and `scripts/perf`'s micro-benchmark of Eigen's product on 32 threads; `perf stat` with the
-  events' names fixed, for the k=0 gap that the interleave leaves (1.53 times on 1 x 32). On two nodes, only if UCX
-  sees InfiniBand (`ucx_info -d` lists `self` and `tcp` only, 2026-12-23): over TCP the second node loses in the solve.
+  events' names fixed, for the k=0 gap that the interleave leaves (1.53 times on 1 x 32). On several nodes, UCX
+  on InfiniBand: `ucx_info -d` listed `rc_mlx5`, `dc_mlx5` on 2026-12-26 (`self` and `tcp` only on 2026-12-23).
 - **The condensation, 1.7x on 8 threads** (0.14 / 0.08 s at n=48) — to profile: its sequential part is not known (its
   loops are parallel; the per-cell heap allocations of Eigen's dense blocks, `_W`'s outer index zero-filled by Eigen?).
 - **`BuildByRows()`'s chunks** (the products, the chaining of P, 3.0x on 8 threads): each chunk's vectors grow by

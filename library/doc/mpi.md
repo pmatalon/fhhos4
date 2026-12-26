@@ -62,8 +62,10 @@ waiting.
 ## What changes in the solver
 
 - Each process aggregates its own cells; the faces between processes are kept. The coarsest level is factorized and
-  solved by MUMPS, distributed over all the processes, whose solutions vary from run to run at the rounding level. The
-  number of iterations may change slightly with the number of processes.
+  solved by MUMPS on as few processes as keep at most `CoarseSolverMaxRowsPerProcess` of its rows on each (one process
+  by default, up to 20000 rows), each gathering the rows of a group of consecutive processes. MUMPS's solutions on
+  several processes vary from run to run at the rounding level. The number of iterations may change slightly with the
+  number of processes.
 - For the same solution from run to run (on the same number of processes), set `Reproducibility` (see
   [Parameters](parameters.md)): the coarsest matrix is then gathered on the process of rank 0 and factorized there,
   a serial step (`CoarseSolver::MUMPS` refused).

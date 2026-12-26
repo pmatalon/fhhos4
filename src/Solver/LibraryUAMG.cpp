@@ -42,6 +42,7 @@ public:
 		_solver.CoarseMatrixMaxRows = mg.MatrixMaxSizeForCoarsestLevel;
 #if FHHOS4_MPI
 		_solver.MinRowsPerProcess = mg.MinRowsPerProcess;
+		_solver.CoarseSolverMaxRowsPerProcess = args.Solver.CoarseSolverMaxRowsPerProcess;
 #endif
 		_solver.CoarseSolver = LibraryParameters::LibraryCoarseSolver(mg.CoarseSolverCode);
 		_solver.MixedPrecision = mg.UAMGMixedPrecision; // the program's default: double (the papers)

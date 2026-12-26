@@ -378,6 +378,11 @@ void print_usage() {
 	cout << "      On several processes, the automatic coarsening also stops when the matrix has at most NUM rows per process on" << endl;
 	cout << "      average (0: only -coarse-size). Default: 50." << endl;
 	cout << endl;
+	cout << "-coarse-solver-max-rows-per-proc NUM" << endl;
+	cout << "      On several processes, MUMPS (the coarse solver) runs on as few processes as keep at most NUM rows of the" << endl;
+	cout << "      coarsest matrix on each, each gathering the rows of a group of consecutive processes (0: on all the" << endl;
+	cout << "      processes). Default: 20000 (one process up to 20000 rows)." << endl;
+	cout << endl;
 	cout << "-g {0|1}" << endl;
 	cout << "      Coarse grid operator for the multigrid." << endl;
 	cout << "              0    - discretized operator (default)" << endl;
@@ -846,6 +851,7 @@ int Run(int argc, char* argv[])
 		OPT_FaceProlongationCode,
 		OPT_CoarseMatrixSize,
 		OPT_MinRowsPerProcess,
+		OPT_CoarseSolverMaxRowsPerProcess,
 		OPT_Smoothers,
 		OPT_HP_CS,
 		OPT_H_CS,
@@ -956,6 +962,7 @@ int Run(int argc, char* argv[])
 		 { "face-prolong", required_argument, NULL, OPT_FaceProlongationCode },
 		 { "coarse-size", required_argument, NULL, OPT_CoarseMatrixSize },
 		 { "min-rows-per-proc", required_argument, NULL, OPT_MinRowsPerProcess },
+		 { "coarse-solver-max-rows-per-proc", required_argument, NULL, OPT_CoarseSolverMaxRowsPerProcess },
 		 { "smoothers", required_argument, NULL, OPT_Smoothers },
 		 { "hp-cs", required_argument, NULL, OPT_HP_CS },
 		 { "cs", required_argument, NULL, OPT_H_CS },
@@ -1470,6 +1477,9 @@ int Run(int argc, char* argv[])
 				break;
 			case OPT_MinRowsPerProcess:
 				args.Solver.MG.MinRowsPerProcess = atoi(optarg);
+				break;
+			case OPT_CoarseSolverMaxRowsPerProcess:
+				args.Solver.CoarseSolverMaxRowsPerProcess = atoi(optarg);
 				break;
 			case 'w': 
 				wLoops = atoi(optarg);

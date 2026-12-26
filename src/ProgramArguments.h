@@ -110,6 +110,7 @@ struct SolverArguments
 	int BlockSize = -1;
 	int Restart = 0;
 	ReproducibilityMode Reproducibility = ReproducibilityMode::None; // -reproducibility
+	int CoarseSolverMaxRowsPerProcess = 20000; // -coarse-solver-max-rows-per-proc: MUMPS on several processes (MUMPSSolver::MaxRowsPerProcess)
 
 	string BiHarmonicSolverCode = "fcg";
 	string BiHarmonicPreconditionerCode = "s";
