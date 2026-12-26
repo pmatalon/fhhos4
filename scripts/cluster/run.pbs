@@ -13,6 +13,7 @@
 #
 # <base>: a directory visible from the compute nodes, holding the two files of scripts/cluster/pack.sh:
 #   cd <base> && tar xzf fhhos4-src-<name>.tar.gz && cd src/<name> && qsub scripts/cluster/run.pbs
+# (what scripts/cluster/round.sh does, with the round's jobs and their variables, in one short command).
 # <base> then holds envs/fhhos4-<hash> (by hand: source <base>/envs/fhhos4-<hash>/bin/activate), src/<name>,
 # build/<name> (bin/fhhos4), cache/ (the meshes and their partitions) and results/.
 # STEPS: the steps after env (default: all, below). OTHERS: the names of other source trees in <base>/src, unpacked
