@@ -3559,3 +3559,50 @@ fhhos4's setup (1405, 920 MB), the memory freed after the assembly not being giv
 The near null space computed when the solver asks for it (2026-12-24: `nearNullSpace()`, called by `compute()`)
 instead of in the assembly: the same iterations, errors and peak memory in the 5 cases above; the interpolation of 1
 moves from QuickPEM's assembly timer to the solve's.
+
+HHO Stokes (`hho-stokes`, 2026-12-24), by a prototype outside the repository: FGMRES(100) to 1e-8 (the relative
+residual of the whole system) on QuickPEM's uncondensed system (`-c 0`: the velocity of the cells and faces, the
+pressure in $P^k$ of the cells, a Lagrange multiplier for its mean; the matrix $\begin{bmatrix}A & B^T\\ -B & 0\end{bmatrix}$),
+right preconditioned by the block lower triangular $\begin{bmatrix}\hat A & 0\\ -B & \hat S\end{bmatrix}$: $\hat A$ one
+cycle of the library (`Krylov::None`, `MaxIterations = 1`, its other defaults: the K-cycle) on the velocity block, set up
+by `SetupSym()` with `VectorComponents = 3` (the unknowns of each face and cell renumbered to the library's interleaved
+order while the blocks are extracted) and the three constants as near null space; $\hat S$ the identity (the pressure
+bases are L2-orthonormal: the pressure mass matrix), with the row and column of the multiplier. Against Eigen's LU (the
+scheme's default) and PaStiX 6.4's LU, both on QuickPEM's default system (`-c 2`: the cell velocities and the pressure
+of degree >= 1 condensed); the library at 1ae2a7ee, HArDCore3D's meshes, 8 threads, one run each, under 5 GB. The errors
+are those of the direct solvers to the 6 printed digits in every case. Ratios: the prototype's time over the solver's
+(below 1: the prototype faster), for the solve (QuickPEM's timer; the prototype's includes the extraction of the blocks,
+the near null space and the setup), then for the assembly + the solve (the uncondensed assembly costs 1.0-1.5 times the
+condensed one). "The velocity exact": the velocity block solved by the library's FCG to 1e-10 at each iteration,
+which leaves only the error of $\hat S$:
+
+| mesh, k | cells | unknowns: uncondensed, condensed | iterations: one cycle, the velocity exact | prototype: solve, memory | Eigen's LU (ratios: solve; assembly + solve) | PaStiX's LU (same ratios) |
+|---|---|---|---|---|---|---|
+| hexahedra 4^3, 1 | 64 | 3041, 2081 | 22 | 0.05 s, 64 MB | 0.09 s, 93 MB (x0.56; x0.77) | 0.06 s, 47 MB (x0.83; x0.91) |
+| hexahedra 8^3, 1 | 512 | 23169, 15489 | 25, 22 | 0.32 s, 355 MB | 6.26 s, 739 MB (x0.05; x0.10) | 47.93 s, 291 MB (x0.01; x0.01) |
+| hexahedra 16^3, 1 | 4096 | 180737, 119297 | 27 | 2.92 s, 2056 MB | over 5 GB | 172.12 s, 2726 MB (x0.02; x0.04) |
+| Voronoi voro-4, 1 | 125 | 8976, 7101 | 42 | 0.30 s, 257 MB | 2.37 s, 636 MB (x0.13; x0.21) | 0.32 s, 244 MB (x0.94; x0.93) |
+| Voronoi voro-8, 1 | 729 | 56800, 45865 | 32, 23 | 1.95 s, 1312 MB | over 5 GB | 5.60 s, 2202 MB (x0.35; x0.53) |
+| Voronoi voro-12, 1 | 2197 | 177353, 144398 | 32 | 7.24 s, 4263 MB | over 5 GB | over 5 GB |
+| tetrahedra cube.2, 1 | 216 | 7705, 4465 | 80, 37 | 0.16 s, 105 MB | 0.17 s, 145 MB (x0.94; x1.04) | 0.10 s, 71 MB (x1.60; x1.26) |
+| tetrahedra cube.3, 1 | 408 | 14440, 8320 | 90, 39 | 0.35 s, 182 MB | 0.53 s, 270 MB (x0.66; x0.83) | 0.13 s, 123 MB (x2.69; x2.12) |
+| tetrahedra cube.4, 1 | 816 | 28762, 16522 | 107, 42 | 0.85 s, 337 MB | 2.25 s, 544 MB (x0.38; x0.50) | 0.25 s, 233 MB (x3.40; x2.51) |
+| tetrahedra cube.5, 1 | 1504 | 52613, 30053 | 111, 42 | 1.53 s, 615 MB | 7.77 s, 1012 MB (x0.20; x0.27) | 0.52 s, 428 MB (x2.94; x1.89) |
+| hexahedra 4^3, 2 | 64 | 6593, 4097 | 41 | 0.19 s, 202 MB | 0.47 s, 333 MB (x0.40; x0.62) | 0.12 s, 146 MB (x1.58; x1.67) |
+| hexahedra 8^3, 2 | 512 | 50433, 30465 | 53 | 1.86 s, 1113 MB | 46.15 s, 2811 MB (x0.04; x0.07) | 22.20 s, 1071 MB (x0.08; x0.15) |
+| Voronoi voro-4, 2 | 125 | 18951, 14076 | 60 | 1.64 s, 963 MB | 17.58 s, 2421 MB (x0.09; x0.16) | 1.40 s, 856 MB (x1.17; x1.17) |
+| Voronoi voro-8, 2 | 729 | —, 91000 | over 5 GB | over 5 GB | — | over 5 GB |
+| tetrahedra cube.2, 2 | 216 | 17137, 8713 | 153 | 0.86 s, 369 MB | 1.20 s, 535 MB (x0.72; x0.83) | 0.22 s, 245 MB (x3.91; x2.20) |
+| tetrahedra cube.3, 2 | 408 | 32143, 16231 | 179 | 2.18 s, 671 MB | 4.36 s, 1016 MB (x0.50; x0.59) | 0.43 s, 440 MB (x5.07; x2.88) |
+| tetrahedra cube.4, 2 | 816 | 64051, 32227 | 196 | 4.43 s, 1085 MB | 22.56 s, 2111 MB (x0.20; x0.26) | 0.92 s, 896 MB (x4.82; x2.87) |
+
+- The iterations do not grow with the mesh on hexahedra (22, 25, 27) and Voronoi cells (42, 32, 32); with the velocity
+  exact, 22-23: $\hat S$ alone costs about 20 iterations. On tetrahedra they grow (k = 1: 80 to 111; k = 2: 153 to 196)
+  while those with the velocity exact stay at 37-42: the growth comes from the cycle on the vector Laplacian of
+  tetrahedra, not from $\hat S$.
+- PaStiX's time on hexahedra (48 s on 15,489 unknowns, 172 s on 119,297, against 0.5 s on 30,053 of tetrahedra) is not
+  that of a factorization of this size: QuickPEM sets it up with up to 2000 iterations of refinement, a likely cause
+  (unchecked: its output is turned off). UMFPACK: 3.6 s on hexahedra 8^3 at k = 1; at k = 2 its factorization fails
+  (Eigen's `NumericalIssue`, at 2.8 GB).
+- The prototype's memory is mostly QuickPEM's uncondensed matrix and the copies of its blocks (Voronoi voro-8 at k = 2
+  over 5 GB): assembling the blocks directly, as `globalSystemAsBlocksClass` does for the scalar schemes, avoids both.

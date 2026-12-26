@@ -49,11 +49,15 @@ solvers fall back to Eigen's LU, not this one: its system is by blocks). Bases: 
 the first constant; the near null space is QuickPEM's own `l2Interpolate()` of 1, whose rounding grows as eps |x| / h
 (2e-9 relative on a sliver face of its Voronoi mesh `voro-8`), within `NearNullSpaceTolerance`. It compiles with
 `EIGEN_INITIALIZE_MATRICES_BY_NAN`: the initial guess $x_F$ must be set. Scalar problems only so far: QuickPEM orders
-a vector-valued family by component (all the functions times $e_1$, then $e_2$...), the library interleaved; a scheme
-can build its families in the library's order (`addPolyFamily()` with a family whose rows are permuted by
-`polynomialFamily::setMatrix()`), the near null space then the constants of the components (unchecked: the code that
-assumes QuickPEM's order). Its other schemes untried (Stokes: a saddle point over three spaces, which the class
-refuses; DDR). Its own solvers: Eigen's LU and BiCGSTAB (ILUT), SuperLU, UMFPACK, PaStiX (32-bit indices assumed: conda-forge's are
+a vector-valued family by component (all the functions times $e_1$, then $e_2$...), the library interleaved: the
+unknowns of each face and cell are renumbered while the blocks are extracted, the near null space then the constants of
+the components (the Stokes prototype). Stokes (`hho-stokes`: three spaces, the velocity, the pressure in $P^k$ of the
+cells, L2-orthonormal, and a Lagrange multiplier for its mean; the matrix $\begin{bmatrix}A & B^T\\ -B & 0\end{bmatrix}$,
+not symmetric; its default, Eigen's LU on the system condensed to the face velocities and the constants of the
+pressure), studied by a prototype outside the class (which refuses several spaces), on QuickPEM's uncondensed system:
+FGMRES, block triangular preconditioner, one cycle of the library on the velocity block (`VectorComponents` 3), the
+identity on the pressure (its mass matrix); iterations independent of the mesh on hexahedra and Voronoi cells, growing
+on tetrahedra with the cycle (`PERFORMANCE.md`). DDR untried. Its own solvers: Eigen's LU and BiCGSTAB (ILUT), SuperLU, UMFPACK, PaStiX (32-bit indices assumed: conda-forge's are
 64-bit), Pardiso (MKL, an LU only; its code needs two fixes to compile); one process (MPI only inside PaStiX). Its memory, about 21, 53, 167 and 451 KB per hexahedron
 at k = 0, 1, 2, 3 (local operators stored), bounds the problem sizes before the solvers do.
 
