@@ -2505,6 +2505,17 @@ fewer bytes read, not more parallelism.
   Done) rests on coarse matrices of at most 12k rows over TCP. Next round: the same sweep over UCX on InfiniBand (now
   seen by UCX) and larger N_c (8 nodes, `-min-rows-per-proc`), to find where a second MUMPS process pays and set the
   default from it.
+- **Code_Aster against HPDDM on several nodes** — answered by the round of 2026-12-29 (job 3239055; Code_Aster,
+  "Against HPDDM on the cluster, 10.3M"): fhhos4 x0.12-x0.23 of HPDDM's time at 10.3M on 128-256 processes (19-20
+  iterations against 209-292), x0.26-x0.72 at 1.3M on 64-256, x0.33-x0.38 on `sslp116e` at 6.6M; HPDDM does not
+  converge on the plate at 2.5M (32-256 processes), which fhhos4 solves in 37-41 iterations. Open: why HPDDM fails on
+  the plate at 2.5M when it converged at 321k on 4 processes (more modes, or the same size on more processes, to tell
+  the size from the subdomains' shape); a round on it would cost little only with a cap on its iterations
+  (`-ksp_max_it`), its failures having taken 1 h 44 of this one.
+- **Nearly incompressible elasticity and plasticity** (Code_Aster's Cook's membrane, "Cook's membrane against HPDDM"):
+  fhhos4's iterations x5.8 from ν = 0.3 to 0.4999 and x6-x8 with the plastic zones (2190 per solve at the end). The
+  rigid body modes miss the near null space (the locally divergence-free fields); the usual remedy in AMG: smoothers
+  on patches (all the faces around a cell or a vertex solved together). To study before a cluster round on it.
 - **The next cluster round** — after the round of 2026-12-23 ("Distributed memory (MPI)"), on one node, the trees
   numafix and its next version: the pre-smoother's block inverses written first by the static split; the work vectors
   in fresh memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`, an environment variable: no code); Lanczos
@@ -3445,6 +3456,157 @@ on several processes too: the accuracy of a condition number of 3.5e9).
 - The index sets instead of the MATNEST and its `PCPYTHON` (one process, 8 threads): the same times within the noise
   (cube 2.34 -> 2.39 s, plate 5.25 -> 5.52 s), less memory (plate 2.80 -> 2.54 GB: the extracted blocks freed after
   the setup).
+
+Against HPDDM (2026-12-26, plugged in): Code_Aster 18.2.1 rebuilt against PETSc 3.26.2 and SLEPc 3.26.1 with HPDDM 2.4.1
+(`docs/clients.md`, "Its solvers"; env `aster-hpddm`, build directory `build-aster-hpddm`), the cube on 4 processes x 1
+thread (`bench/run.sh cube <refine> <solver> 1 4`, `ENV=aster-hpddm`), `RESI_RELA` 1e-6 for all. HPDDM: Code_Aster's
+`PRE_COND="HPDDM"` with its defaults (GenEO, 30 modes per subdomain, FGMRES, MUMPS's Cholesky on each subdomain and
+on the coarse problem). Times as above (`STAT_NON_LINE`; its factorization, then its solve); |u| within 2e-9 relative
+of MUMPS's everywhere.
+
+| Case, DoFs | fhhos4 (iterations) | HPDDM, 30 modes | HPDDM, 10 modes | HPDDM, 60 modes | MUMPS | Peak: fhhos4, HPDDM 30, MUMPS |
+|---|---|---|---|---|---|---|
+| cube, 22k | 0.73 s (17): 0.38 + 0.12 | 1.98 s (22): 1.45 + 0.23 | | | 0.63 s: 0.28 + 0.01 | 1.88, 1.98, 1.78 GB |
+| cube, 167k | 5.30 s (17): 3.19 + 0.99 | 19.45 s (46): 13.65 + 4.20 | 15.33 s (70): 8.17 + 5.67 | 26.43 s (33): 21.65 + 3.36 | 7.12 s: 5.47 + 0.16 | 3.26, 4.03, 3.10 GB |
+
+- On 4 subdomains, HPDDM is 2.7-3.7 times slower than fhhos4 and slower than MUMPS; its setup (the subdomains'
+  factorizations and GenEO's eigenproblems: `EPSSolve` 71% of the setup's flops on the 22k cube) is most of its time,
+  and more modes trade setup for iterations (10: fastest). fhhos4's library setup is 0.56 s of its 3.19 s of
+  factorization at 167k (the rest: Code_Aster's conversion and the adapter per matrix).
+- 18.1.8 (scotch 7.0.11) on the same case: fhhos4 4.39 s (16 iterations). With 18.2.1 (scotch 7.0.18) the partition
+  gave 9 faces to a process owning none of their cells, which the library refused until the adapter moved them
+  (`docs/clients.md`).
+
+Against HPDDM on the cluster (2026-12-26, PBS job 3237008, `~/code/fhhos4-cluster/results/3237008`): 8 nodes `par`
+(be-par103, 143, 150, 151, 152, 155, 157, 161), one process per core (32 per node), one thread, OpenMPI 5.0.11 over ssh
+(its `pml ucx` built, UCX listing `rc_mlx5`, `dc_mlx5`: the pml chosen not printed). The tree
+`v1.6.0-19-gd8feffd1-aster` (env `aster-env-a959234a`); everything as above, best of 2. `STAT_NON_LINE` (s), then
+PETSc's `PCSetUp` / `KSPSolve` (rank 0, maximum over the processes; iterations). fhhos4's adapter tested the symmetry
+with PETSc's `MatIsSymmetric()` (`MatCreateSubMats` in the events), which on MPIAIJ fetches on each process all the
+rows of the other processes: the column "without" subtracts it (not measured). The adapter tests nothing since: the
+command file declares the symmetry (`-pc_fhhos4_symmetric`; at 167k on 4 processes, laptop: 17 iterations, 4.91 s).
+
+| 1.3M DoFs, processes | fhhos4 (its `MatIsSymmetric()`) | fhhos4 without | fhhos4 `PCSetUp` / `KSPSolve` | HPDDM, 30 modes | HPDDM `PCSetUp` / `KSPSolve` |
+|---|---|---|---|---|---|
+| 8 | 17.98 (3.24) | 14.74 | 2.22 / 4.63 (18) | 97.17 | 59.25 / 34.86 (89) |
+| 16 | 12.77 (4.06) | 8.71 | 1.40 / 2.69 (19) | 49.85 | 28.92 / 18.33 (100) |
+| 32 | 8.79 (4.11) | 4.68 | 0.87 / 1.39 (18) | 22.61 | 13.44 / 7.52 (89) |
+| 64 (2 nodes) | 8.20 (5.27) | 2.93 | 0.74 / 0.77 (20) | 10.22 | 6.74 / 2.51 (56) |
+| 128 (4 nodes) | 9.95 (7.64) | 2.31 | 0.95 / 0.41 (18) | 5.70 | 3.54 / 1.52 (60) |
+| 256 (8 nodes) | 15.85 (12.40) | 3.45 | 2.06 / 0.61 (17) | 4.05 | 2.32 / 1.47 (57) |
+
+- fhhos4 without the symmetry test against HPDDM, the time ratio (x0.5: twice faster): x0.15 / x0.17 / x0.21 on 8 /
+  16 / 32 processes (one node), x0.29 / x0.41 / x0.85 on 64 / 128 / 256; the solve alone x0.13 / x0.15 / x0.18 / x0.31
+  / x0.27 / x0.41. At 256, 5100 DoFs per process: both at the end of their strong scaling, fhhos4's `PCSetUp` 2.06 s of
+  which 1.23 s in `MatCreateSubMat` (the preconditioner's extraction of the 3 blocks).
+- With `MatIsSymmetric()`, fhhos4 was slower than HPDDM on 128 and 256 processes: the test took 3.2 s on 8 processes,
+  12.4 s on 256 (100% of the bytes sent in the run).
+- Weak scaling (~40k DoFs per process): HPDDM 10.57 s (46 iterations) on 4 processes at 167k, 22.61 s (89) on 32 at
+  1.3M, 39.21 s (209) on 256 at 10.3M; fhhos4 2.71 s (17, without the test), 4.68 s (18), then crashed (below).
+- 10.3M DoFs: HPDDM 91.35 s on 128 (32.51 / 56.14, 292 iterations), 39.21 s on 256 (16.14 / 21.18, 209); on 64 stopped
+  by Code_Aster's CPU limit (1200 s per process, most of it before `STAT_NON_LINE`). fhhos4 crashed on 64, 128, 256
+  in `MatIsSymmetric()` (`MatCreateSubMatrices`: `MPI_ERR_BUFFER`, then SEGV), the job's memory at its limit (2 TB).
+- HPDDM's modes (1.3M on 32): 10: 34.41 s (355 iterations), 30: 22.61 s (89), 60: 32.09 s (49). 10.3M on 256 with 10
+  modes: not converged in 10000 iterations (17.5 min); 60 modes cut by the walltime. MUMPS: 2.96 s at 167k on 4, 17.90
+  s at 1.3M on 32 (its factorization 16.65 s).
+- Code_Aster outside `STAT_NON_LINE` (the cube built and read distributed, `ParallelMesh.buildCube()`), both solvers:
+  1.3M 10-13 s on one node, ~140 s on 64 processes (2 nodes), 55-90 s on 128, 20-25 s on 256; 10.3M 160-230 s on
+  256, 310-380 s on 128, more than 1000 s on 64. OpenMPI's session directory was on GPFS (PRTE's warning: `/scratch`).
+- The job: 3 h 01 of 3 h (killed by the walltime in the last run), the steps: `aster_build` 113 s, `aster_probe` 226 s,
+  `aster_node` 808 s, `aster_nodes` cut after 2 h 40 (the 10.3M runs 4-8 min on 128-256 processes, 17-23 min on 64,
+  of which fhhos4's two crashes 35 min).
+
+Cook's membrane against HPDDM (2026-12-27, plugged in): Code_Aster's test `ssnp178i` (`bench.comm`, `CASE=cook`):
+1058 tetrahedra, HHO k = l = 2, 77,190 DoFs; E = 70, ν = 0.4999 (`NU` varied below), von Mises plasticity with linear
+hardening (tangent modulus 0.13474), clamped on `Encast`, `DZ = 0` on all the cells and faces (plane strain), a shear
+load, 4 load steps of Newton's method (20-21 linear solves). 4 processes x 1 thread, `RESI_RELA` 1e-6, at most 3000
+iterations per solve (`-ksp_max_it`). Iterations of the first solve (elastic) and of the last ones (plastic);
+`STAT_NON_LINE`. MUMPS at ν = 0.4999: 15.7 s.
+
+| ν | fhhos4: iterations, first -> last | fhhos4 `STAT_NON_LINE` | HPDDM (30 modes): iterations |
+|---|---|---|---|
+| 0.3 | 49 -> 300-335 | 97.5 s | 39-60 in the elastic steps, then not converged (3000) in the plastic ones; the steps cut by Code_Aster, cut at 600 s |
+| 0.49 | 62 -> 430-480 | 115.7 s | 108 first, then not converged |
+| 0.499 | 102 -> 660-760 | 178.4 s | not converged from the first solve |
+| 0.4999 (the test's) | 283 -> 1840-2190 | 428.8 s (\|u\| within 3e-9 of MUMPS's) | not converged from the first solve (10000 iterations); 60 modes and a GMRES restart of 300: the same; 120 modes: a floating point exception in its setup |
+
+- The identity rows of the fixed components cost nothing: on the first matrix at ν = 0.4999 (a dump, a random
+  right-hand side), 3 components with the identity rows of DZ and 4 modes (the translations, the rotation about z): 372
+  iterations; the system without the z component (2 components) and its 3 in-plane modes: 372; 3 components with all 6
+  rigid body modes (the adapter's): 284.
+- fhhos4 converges where HPDDM does not, but its iterations grow with ν (x5.8 on the first solve from 0.3 to 0.4999)
+  and with the plasticity (x6-x8 from the first solve to the last: the plastic zones, nearly incompressible and with a
+  tangent modulus 500 times smaller): the rigid body modes miss the near null space of a nearly incompressible
+  material. MUMPS (15.7 s, measured at ν = 0.4999 only) is 6-27 times faster at this size.
+
+The plate against HPDDM (2026-12-28, plugged in): `ssnv303e`'s plate refined twice (`bench.comm`, `CASE=beam`, 320,544
+DoFs, refined then partitioned), 4 processes x 1 thread, `RESI_RELA` 1e-6. `STAT_NON_LINE` (its factorization +
+solve), iterations, the peak summed over the processes: MUMPS 7.17 s (5.16 + 0.12), 3.5 GB; fhhos4 9.87 s (4.73 +
+3.34), 37 iterations, 5.5 GB; HPDDM (30 modes) 24.49 s (18.06 + 4.45), 30 iterations, 4.2 GB. |u| of both within 8e-7
+of MUMPS's. fhhos4's time x0.40 of HPDDM's (its setup: x0.26; its solve: x0.75), x1.38 of MUMPS's at this size.
+
+`sslp116e` against HPDDM (2026-12-28, plugged in): Code_Aster's HHO test solved with HPDDM (`bench.comm`,
+`CASE=sslp116`): the plate 10 x 10 x 0.25 (2500 HEXA8, one layer) bent by a temperature gradient (the thermal solve,
+HPDDM as in the test, not timed), k = l = 1, 120,900 DoFs, one component fixed on each of its four sides (symmetry
+planes, 200 faces partially fixed); 4 processes x 1 thread, `RESI_RELA` the test's 1e-9; all pass the test's check
+(DZ within 1e-9 of its value). `STAT_NON_LINE` (factorization + solve), iterations: MUMPS 2.09 s (0.94 + 0.03);
+fhhos4 3.16 s (1.28 + 0.77), 24 iterations; HPDDM 6.89 s (4.33 + 1.28), 45 iterations. fhhos4's time x0.46 of
+HPDDM's, x1.51 of MUMPS's at this size. Two fixes first: the library saw the 50 faces with DX fixed (their first
+column, the components interleaved) as having no cell (`CoarseningPass`: the cells of a face from all its columns
+now); and the fixed DoFs off by 2e-11 (the coarse corrections) cost a Newton iteration (3.16 s against 6.12 s, 24
++ 26 iterations), until the adapter set them after the solve (`docs/clients.md`, Code_Aster). At `RESI_RELA` 1e-6,
+fhhos4 and HPDDM both take two Newton iterations (5.33 s, 15 + 18; 11.87 s, 30 + 31): the linear residual is at
+Newton's 1e-6. The adapter's work in each factorization (the fixed rows, the index sets, the blocks extracted): about
+1 s of fhhos4's 1.28 s.
+
+The clamped faces in the blocks (2026-12-29, plugged in): the library leaves the faces of no cell out of its coarse
+levels (`docs/uamg.md`), the adapter no longer filters them out of the index sets. 4 processes x 1 thread,
+`STAT_NON_LINE`, iterations, against the filtering (above): the cube at 167k 4.47 s, 16 (4.91 s, 17); the plate at
+321k 10.11 s, 37 (9.87 s, 37); `sslp116e` (no clamped face) 3.38 s, 24 (3.16 s, 24), one Newton iteration, the test
+passed. |u| as before (MUMPS's within 5e-10 on the cube, 7e-7 on the plate). On the cube's dump (`solve_dump.py`,
+`RESI_RELA` 1e-9, the right-hand side zero on the fixed rows, without the adapter's post-solve), the clamped faces'
+values stay exactly 0 (23 iterations): the coarse corrections don't reach them.
+
+Against HPDDM on the cluster, 10.3M (2026-12-29, PBS job 3239055, `~/code/fhhos4-cluster/results/3239055`): 8 nodes
+`par` (be-par054, 055, 113, 132, 133, 134, 135, 143), one process per core, one thread, OpenMPI 5 over UCX (`pml ucx`
+selected, printed by the probe; its session directory in `/dev/shm`). The tree `v1.6.0-19-gd8feffd1-facecells-aster`
+(the faces' cells from all their columns, the adapter's exact fixed DoFs, the symmetry declared:
+`-pc_fhhos4_symmetric`), `RESI_RELA` 1e-6 (`sslp116e`: 1e-9, the test's), HPDDM with Code_Aster's defaults (30
+modes); fhhos4 and HPDDM interleaved, best of 2. `STAT_NON_LINE` (s), Code_Aster's factorization / solve times
+(rank 0), iterations; the time ratio fhhos4 / HPDDM (x0.5: fhhos4 twice faster).
+
+| Case, processes | fhhos4 | HPDDM | Ratio |
+|---|---|---|---|
+| cube 10.3M, 256 | 8.95 (4.86 / 2.87, 20) | 38.97 (16.37 / 21.30, 209) | x0.23 |
+| cube 10.3M, 128 | 11.41 (6.35 / 3.30, 19) | 91.65 (33.21 / 56.52, 292) | x0.12 |
+| cube 1.3M, 256 | 2.85 (1.90 / 0.63, 17) | 3.96 (2.04 / 1.47, 57) | x0.72 |
+| cube 1.3M, 128 | 1.86 (1.01 / 0.43, 18) | 5.70 (3.66 / 1.52, 60) | x0.33 |
+| cube 1.3M, 64 | 2.67 (1.32 / 0.76, 20) | 10.22 (7.03 / 2.50, 56) | x0.26 |
+| `sslp116e` refined twice, 6.6M, 256 | 4.45 (2.05 / 1.05, 23) | 11.64 (6.80 / 3.56, 78) | x0.38 |
+| `sslp116e` refined twice, 6.6M, 128 | 7.07 (3.31 / 1.99, 24) | 21.73 (13.02 / 6.92, 82) | x0.33 |
+| plate (`ssnv303e`) refined 3 times, 2.5M, 256 | 2.62 (1.37 / 0.83, 41) | not converged (10000 iterations) | |
+| plate, 128 / 64 / 32 | 3.30 (40) / 5.38 (37) / 10.08 (39) | not converged at each (Code_Aster's `PETSC_5`) | |
+
+- 10.3M: fhhos4 converges in 19-20 iterations (17-20 from 167k), HPDDM's grow (37 at 167k on 256, 57-60 at 1.3M,
+  209-292 at 10.3M); HPDDM's times as in job 3237008 (91.35, 39.21 s). With 60 modes on 256: 44.57 s (31.76 / 11.54,
+  73 iterations), slower than 30. Weak scaling (~40k DoFs per process, 4 / 32 / 256 processes): fhhos4 2.67 / 4.62 /
+  8.95 s, HPDDM 10.57 / 22.61 / 38.97 s (job 3237008 for the first two).
+- 1.3M: as estimated in job 3237008 without the symmetry test (2.93 / 2.31 / 3.45 s on 64 / 128 / 256), measured
+  2.67 / 1.86 / 2.85. At 256 (5100 DoFs per process) both stop scaling. At 167k on 256 (650 DoFs per process, the probe,
+  once): fhhos4 1.96 s (15 iterations), HPDDM 1.69 s (37): x1.16, the only case where HPDDM is faster.
+- The plate: HPDDM converged on it at 321k on 4 processes (30 iterations, above), but not at 2.5M on 32-256 processes;
+  each of its runs took 257-1451 s (1 h 44 of the job). fhhos4: 37-41 iterations, x0.26 of its time from 32 to 256.
+- Code_Aster's peak virtual memory per process (`VmPeak`, the maximum over the processes), 10.3M: fhhos4 3.0-3.1 GB,
+  HPDDM 12.8 GB on 256, 23.7 GB on 128 (60 modes: 23.8 GB on 256).
+- `sslp116e`: one Newton iteration for both; |u| differs by 1.7e-4 between 128 and 256 processes, the same for both
+  solvers (Code_Aster's problem depends on the partition).
+- Code_Aster outside `STAT_NON_LINE`, its mesh (read or built, refined, partitioned): 10.3M 150-190 s on 256, 300-420 s on
+  128; 1.3M 5-6 s on 256, 47-63 s on 128, 118-127 s on 64; the plate 16-17 s on 32, 211-252 s on 64, 81-82 s on 128,
+  42-43 s on 256 (not monotonic in the processes: Code_Aster's).
+- One node, fhhos4 alone (no symmetry test since): 167k on 4 processes 2.67 s (17 iterations); 1.3M on 8 / 16 / 32:
+  14.59 / 8.61 / 4.62 s (18-19); job 3237008 with its test: 17.98 / 12.77 / 8.79 s.
+- The job: 3 h 31 of 3 h 30, exit 0 (the last step ended 1 min past the walltime), 389 GB of memory at its peak; steps
+  `aster_build` 86 s, `aster_probe` 65 s, `aster_nodes` 3 h 26 (of which HPDDM's plate 1 h 44), `aster_node` 181 s.
 
 ### PETSc
 

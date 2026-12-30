@@ -131,7 +131,15 @@ From its sources (gitlab.com/codeaster/src, main of 2026-10-21; checked 2026-11-
   GenEO (symmetric; `HARMO` otherwise), only with a distributed mesh (`appcpr.F90`): MUMPS on each subdomain, the coarse
   space from the subdomains' Neumann matrices, assembled from the elementary matrices (`apmams.F90`). The test suite
   uses MUMPS or `LDLT_SP` with HHO and HPDDM only with Lagrange elements, but EDF's studies, not in the repository,
-  use HPDDM with HHO (someone at EDF, 2026-11-17): the solver to beat on large cases.
+  use HPDDM with HHO (someone at EDF, 2026-11-17): the solver to beat on large cases. Its defaults: `NB_MODE` 30
+  (GenEO's eigenvectors per subdomain, `-eps_nev`; or `SEUIL`), FGMRES (`ALGORITHME`), Cholesky by MUMPS on each
+  subdomain (its overlap: the ghost layer of the `ParallelMesh`) and on the coarse problem (on ceil(30 P / 50000)
+  processes). Compiled only against a PETSc with HPDDM (waf: `PETSC_HAVE_HPDDM` in `petscconf.h` gives
+  `ASTER_PETSC_HAVE_HPDDM`, and it links `libhpddm_petsc`; else "unsupported feature: HPDDM"), which conda-forge's
+  `code-aster` is not: its PETSc has no HPDDM. conda-forge's recipes rebuilt with it (outside the repository,
+  2026-12-26): PETSc with `--download-hpddm` (HPDDM's headers and `PETSC_HAVE_HPDDM`; PCHPDDM registered), SLEPc with
+  `--download-hpddm` (`libhpddm_petsc`, GenEO's eigensolver, which PCHPDDM loads at run time from PETSc's library
+  directory), then `code-aster` against them.
 
 The adapter (2026-11-17; conda-forge's `code-aster` 18.1.8, OpenMPI, PETSc 3.25 and petsc4py: build directory
 `build-aster`, env `code-aster`): `KSP_UTIL` returns PETSc's FCG (`KSP_NORM_UNPRECONDITIONED`, to `RESI_RELA`) with
@@ -150,11 +158,29 @@ order (`PCFHHOS4SetIS()`, composed by petsc4py). One process, or several with a 
   constant first), and the discretization is inferred (`-pc_fhhos4_vector_components` given: 3).
 - Code_Aster does not set `MAT_SYMMETRIC`, and on several processes its matrix is symmetric to rounding only (the
   beam refined once on 2 processes: |A - A^T|_inf / |A|_inf = 9e-17, on entries that are zero but for rounding): the
-  adapter tests it to 1e-12 |A|_inf.
-- The eliminated faces (`AFFE_CHAR_CINE`: rows and columns zeroed, 1 on the diagonal) are refused by the library ("a
-  face belongs to no cell"): the adapter leaves them out of the blocks, as the library's contract wants the Dirichlet
-  faces, and the preconditioner is the identity there. A face fixed in some components only: refused (faces of
-  different sizes, `uamg/04`). The stored zeros change nothing (the same residuals without them).
+  command file says it (`OPTION_PETSC="-pc_fhhos4_symmetric"`). Code_Aster knows it (`TYPE_MATRICE`: `SYMETRI`, from
+  which `appcpr.F90` picks GenEO and Cholesky for HPDDM) and could set it. The coefficients are not tested: PETSc's
+  `MatIsSymmetric()` on MPIAIJ makes each process fetch all the rows of the others (`MatIsTranspose_MPIAIJ()`),
+  which ran out of memory on 8 nodes (`PERFORMANCE.md`, Code_Aster).
+- The eliminated DoFs (`AFFE_CHAR_CINE`: rows and columns zeroed, the zeros stored, 1 on the diagonal) stay in the
+  blocks. A face with all its DoFs fixed (a clamped face) belongs to no cell for the library (k = 1: its p-level drops
+  the stored zeros), which leaves it out of its coarse levels (`docs/uamg.md`, h-levels): the same iterations as the adapter's earlier filtering of these faces out
+  of the index sets (the cube at 167k on 4 processes: 16 against 17; the plate at 321k: 37 both). A face fixed in some
+  components only (`DZ = 0`: plane strain, symmetry planes) is a face as the others, those rows identity in its block,
+  decoupled, as AMG libraries take Dirichlet rows: no cost in iterations (Cook's membrane, `DZ = 0` on all the cells and faces: the same iterations as the system
+  without the z component, `PERFORMANCE.md`). The stored zeros change nothing (the same residuals without them).
+  Their solution is the right-hand side, set by the adapter after each solve (`KSPSetPostSolve()`): the multigrid's
+  coarse corrections reach the fixed DoFs of the partially fixed faces (2e-11 on sslp116e, whose value is 0), which
+  the residual doesn't see (their columns are zero) but Code_Aster's Newton residual does, through the whole
+  stiffness (x 2e9: a Newton iteration more); those of the clamped faces, out of the coarse levels, stay exactly at
+  0 when the right-hand side is 0 there. The preconditioner could do it itself (`PCPostSolve()`), for every PETSc client
+  that zeroes rows and columns (`MatZeroRowsColumns()`).
+- `ParallelDOFNumbering` may give a face to a process that owns none of its cells (it depends on the partition: the
+  cube refined 4 times on 4 processes, 9 of 13056 faces with scotch 7.0.18, none with 7.0.11), which the library
+  refuses ("each face must belong to a process that owns one of its cells"): the adapter moves such a face to the
+  process of its first cell (found from the face's row, and the cell DoFs gathered by a scatter). Its index sets then
+  hold rows of other processes, which the preconditioner takes (`MatCreateSubMatrix()`, `VecGetSubVector()`), though
+  `library/doc/petsc.md` asks for each process's own rows.
 - Code_Aster calls `KSP_UTIL` at each new matrix, keeps the KSP's type, inserts `OPTION_PETSC` and calls
   `PCSetFromOptions()` then `PCSetUp()` (`appcpr.F90`), and only then sets the tolerances (`RESI_RELA`, `NMAX_ITER`:
   10000 if 0) and calls `KSPSetFromOptions()` (`apksp.F90`): the adapter sets the library's Krylov method in
@@ -172,7 +198,7 @@ order (`PCFHHOS4SetIS()`, composed by petsc4py). One process, or several with a 
 - Code_Aster's `PRE_COND="GAMG"` fails on HHO: its rigid body modes (`MatNullSpaceCreateRigidBody()`) need a constant
   number of DoFs per node (`PETSC_18`, a warning; then 10000 iterations). `projectOnHHOSpace()` of a nodal field does
   not exist for mechanics in 18.1.8 (option `HHO_PROJ2_MECA`): the modes from functions, 6 projections per model
-  (`PERFORMANCE.md`). conda-forge's PETSc has GAMG and hypre, not HPDDM.
+  (`PERFORMANCE.md`). conda-forge's PETSc has GAMG and hypre, not HPDDM (above, "Its solvers").
 - `create_custom_ksp()` does not check the result of the function: a Python exception there is a segmentation fault
   without its message (the adapter must print it). Code_Aster operators run inside `KSP_UTIL` (`projectOnHHOSpace()`)
   invalidate the matrix it was given ("Not for factored matrix"): compute before the solve.
