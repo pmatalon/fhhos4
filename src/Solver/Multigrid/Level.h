@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include "Smoother.h"
 #include "SmootherFactory.h"
 #include "../Krylov/FlexibleConjugateGradient.h"
@@ -36,6 +37,14 @@ public:
 	int BlockPermutationSize = 1;
 	bool OneKCycleIteration = false; // K-cycle: never a second Krylov iteration on this level (Multigrid::KCycleMinimumOperatorReduction)
 	bool UseGalerkinOperator = false;
+	// Set by Multigrid (RedistributeCoarseLevels) on a level on several processes, before its coarsening: whether its
+	// coarse level, of nUnknowns rows (of all the processes), is to be gathered on the process 0 (Redistributed). Null:
+	// never.
+	function<bool(GlobalNumber nUnknowns)> RedistributeCoarseLevel;
+	// Gathered on the process 0 by the finer level (Multigrid::RedistributeCoarseLevels): its operator there only, a
+	// level of one process (IsDistributed() false) in the global numbering of the coarse vectors of the finer level;
+	// none on the other processes. The coarsest level.
+	bool Redistributed = false;
 private:
 	SparseMatrix _galerkinOperator;
 
@@ -260,6 +269,8 @@ private:
 	template <typename T>
 	void AllocateCycleVectors(bool krylov)
 	{
+		if (IsCoarsestLevel()) // no vectors (nor K-cycle iterations): its solve's are the coarse solver's
+			return;
 		CycleVectors<T>& vectors = CycleVectorsOf<T>();
 		BigNumber n = LocalRowsOf<T>();
 		if (krylov)
@@ -269,10 +280,10 @@ private:
 			Parallel::SetZero(vectors.KrylovD, n);
 			Parallel::SetZero(vectors.KrylovW, n);
 		}
-		if (IsCoarsestLevel())
+		Parallel::SetZero(vectors.Residual, n);
+		if (CoarserLevel->Redistributed) // gathered on the process 0: rc and ec, the rows of this process, sized by the transfers
 			return;
 		BigNumber nCoarse = CoarserLevel->LocalRows();
-		Parallel::SetZero(vectors.Residual, n);
 		Parallel::SetZero(vectors.CoarseResidual, nCoarse);
 		Parallel::SetZero(vectors.CoarseCorrection, nCoarse);
 		if (std::is_same_v<T, float> && !CoarserLevel->IsCoarsestLevel() && !CoarserLevel->InSinglePrecision())
@@ -310,7 +321,9 @@ public:
 			return this->OperatorMatrix->nonZeros();
 		if (this->SingleOperatorMatrix)
 			return this->SingleOperatorMatrix->nonZeros();
-		return this->SingleBlockOperator->NonZeros();
+		if (this->SingleBlockOperator)
+			return this->SingleBlockOperator->NonZeros();
+		return 0; // a level gathered on the process 0 (Redistributed), on the other processes
 	}
 
 	// The bytes of the values of the operator (of all the processes), in the precision of the level. Not the indices:
@@ -371,18 +384,26 @@ public:
 		else
 		{
 			SetupTimes::Scope phase(SetupTimes::CoarseOperators, this->FinerLevel->Number); // as in the coarsening of the finer level
-			if (this->UseGalerkinOperator)
+			if (this->Redistributed) // assembled by the finer level, on the process 0 only
 			{
-				Utils::Log() << "\t\tGalerkin operator   : "; Utils::Log().flush();
-				if (!this->OperatorMatrix && !this->SingleOperatorMatrix)
-					ComputeGalerkinOperator();
+				if (this->OperatorMatrix || this->SingleOperatorMatrix)
+					Utils::Log() << "\t\tGathered operator   : " << OperatorInfo() << ", on the process 0" << endl;
 			}
 			else
 			{
-				Utils::Log() << "\t\tDiscretized operator: "; Utils::Log().flush();
-				SetupDiscretizedOperator();
+				if (this->UseGalerkinOperator)
+				{
+					Utils::Log() << "\t\tGalerkin operator   : "; Utils::Log().flush();
+					if (!this->OperatorMatrix && !this->SingleOperatorMatrix)
+						ComputeGalerkinOperator();
+				}
+				else
+				{
+					Utils::Log() << "\t\tDiscretized operator: "; Utils::Log().flush();
+					SetupDiscretizedOperator();
+				}
+				Utils::Log() << OperatorInfo() << endl;
 			}
-			Utils::Log() << OperatorInfo() << endl;
 		}
 
 		if (!this->IsCoarsestLevel())

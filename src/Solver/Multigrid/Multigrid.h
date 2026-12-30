@@ -2,6 +2,7 @@
 #include "../IterativeSolver.h"
 #include "../../Utils/SparseMatrixOps.h"
 #include "../../Utils/PhaseTimes.h"
+#include "../Direct/GatheredOnRoot.h"
 #include "SmootherFactory.h"
 #include "Level.h"
 using namespace std;
@@ -49,6 +50,12 @@ public:
 	// On several processes, the coarsening also stops at this many rows per process on average (0: no such stop): the
 	// aggregation stays within each process, so MatrixMaxSizeForCoarsestLevel may be out of reach on many of them
 	int MinRowsPerProcess = 0;
+	// On several processes (U-AMG): the coarsest level, if an h-level, gathered on the process 0 instead of assembled on
+	// the processes (Level::Redistributed), and solved there by the coarse solver of one process (Eigen's, or MUMPS on
+	// that process alone); at each visit, the restricted residual gathered there and the correction scattered back
+	// (CoarseCorrection()). Off: the coarsest level on all the processes, solved by MUMPS (ADR-0021), or gathered on the
+	// process 0 by the coarse solver in the reproducible modes (ADR-0024).
+	bool RedistributeCoarseLevels = false;
 	bool UseGalerkinOperator = false;
 	SmootherType PreSmoother = SmootherType::BlockGaussSeidel;
 	SmootherType PostSmoother = SmootherType::BackwardBlockGaussSeidel;
@@ -163,6 +170,7 @@ private:
 
 		// Type of coarsening that must be performed
 		CoarseningType coarseningType = FirstCoarseningType();
+		bool redistribute = this->RedistributeCoarseLevels && distributedA && distributedA->Comm().IsDistributed();
 
 
 		// Creation of the coarse levels
@@ -175,6 +183,11 @@ private:
 			{
 				if (this->NumberOfMeshes == 0 || numberOfMeshes < this->NumberOfMeshes)
 				{
+					// The coarse level gathered on the process 0 if it is the coarsest, by the rule of this loop: the same
+					// decision on all the processes (the size of the coarse level is that of all of them)
+					currentLevel->RedistributeCoarseLevel = nullptr;
+					if (redistribute)
+						currentLevel->RedistributeCoarseLevel = [this, levelNumber, degree = currentLevel->PolynomialDegree()](GlobalNumber nUnknowns) { return !CoarseLevelNeeded(nUnknowns, degree, levelNumber + 1); };
 					// Mesh coarsening
 					currentLevel->CoarsenMesh(this->H_CS, this->FaceCoarseningStgy, this->BdryFaceCollapsing, this->CoarseningFactor, noCoarserMeshProvided, coarsestPossibleMeshReached);
 
@@ -425,15 +438,33 @@ protected:
 			}
 			this->CoarseSolver->Setup(*level->DistributedOperator);
 		}
-		else
+		else if (level->Redistributed)
 		{
-			if (!level->OperatorMatrix) // a level in single precision (not the finest): its operator in double
+			// Gathered on the process 0: the coarse solver of one process there, its reductions on that process alone
+			// (the kernel of a singular matrix), its errors raised on all the processes
+			const Communicator& comm = this->Distributed->Comm();
+			CollectiveCheck(comm, [&]()
 			{
-				_coarseOperator = SparseMatrixOps::Cast<double>(*level->SingleOperatorMatrix);
-				level->OperatorMatrix = &_coarseOperator;
-			}
-			this->CoarseSolver->Setup(*level->OperatorMatrix);
+				if (!comm.IsRoot())
+					return;
+				Communicator self;
+				CurrentCommunicator onThisProcess(self);
+				SetupCoarseSolverOfOneProcess(*level);
+			});
 		}
+		else
+			SetupCoarseSolverOfOneProcess(*level);
+	}
+
+private:
+	void SetupCoarseSolverOfOneProcess(Level& level)
+	{
+		if (!level.OperatorMatrix) // a level in single precision (not the finest): its operator in double
+		{
+			_coarseOperator = SparseMatrixOps::Cast<double>(*level.SingleOperatorMatrix);
+			level.OperatorMatrix = &_coarseOperator;
+		}
+		this->CoarseSolver->Setup(*level.OperatorMatrix);
 	}
 
 private:
@@ -507,13 +538,19 @@ private:
 
 	bool CoarseLevelNeeded(Level* currentLevel, int levelNumber)
 	{
+		return CoarseLevelNeeded(currentLevel->NUnknowns(), currentLevel->PolynomialDegree(), levelNumber);
+	}
+
+	// The same for the level levelNumber of nUnknowns rows (of all the processes) and of degree degree
+	bool CoarseLevelNeeded(GlobalNumber nUnknowns, int degree, int levelNumber)
+	{
 		GlobalNumber maxSize = MatrixMaxSizeForCoarsestLevel;
 		if (this->Distributed)
 			maxSize = max(maxSize, (GlobalNumber)MinRowsPerProcess * this->Distributed->Comm().Size());
-		bool stillNeedToCoarsen = (_automaticNumberOfLevels && currentLevel->NUnknowns() > maxSize) || (levelNumber < _nLevels - 1);
+		bool stillNeedToCoarsen = (_automaticNumberOfLevels && nUnknowns > maxSize) || (levelNumber < _nLevels - 1);
 		if (!stillNeedToCoarsen)
 			return false;
-		if (this->HP_CS == HP_CoarsStgy::P_only && currentLevel->PolynomialDegree() == CoarsePolyDegree)
+		if (this->HP_CS == HP_CoarsStgy::P_only && degree == CoarsePolyDegree)
 			return false; // cannot p-coarsen anymore
 		return true;
 	}
@@ -802,6 +839,35 @@ private:
 	// Krylov iterations of KrylovForKCycle()), in precision T, that of the coarser level
 	template <typename T>
 	void CoarseCorrection(Level* level, VectorOf<T>& rc, VectorOf<T>& ec, IterationResult& result)
+	{
+		if (level->CoarserLevel->Redistributed)
+			GatheredCoarseCorrection<T>(level, rc, ec, result);
+		else
+			CoarseCorrectionOnTheSameProcesses<T>(level, rc, ec, result);
+	}
+
+	// The coarser level gathered on the process 0 (Level::Redistributed): rc gathered there in rank order (the global
+	// numbering of the coarser level), its correction there, with the reductions of that process alone, and ec scattered
+	// back to the owners of its rows; the other processes wait. The gather and the scatter timed with the coarse solve of
+	// the coarser level.
+	template <typename T>
+	void GatheredCoarseCorrection(Level* level, VectorOf<T>& rc, VectorOf<T>& ec, IterationResult& result)
+	{
+		SolveTimes::Scope phase(SolveTimes::CoarseSolve, level->CoarserLevel->Number);
+		ec = GatheredOnRoot::SolveWith<T>(this->Distributed->Comm(), rc, [&](const Eigen::Map<const VectorOf<T>>& allRc)
+		{
+			Communicator self;
+			CurrentCommunicator onThisProcess(self);
+			VectorOf<T> gatheredRc = allRc;
+			VectorOf<T> gatheredEc;
+			CoarseCorrectionOnTheSameProcesses<T>(level, gatheredRc, gatheredEc, result);
+			return gatheredEc;
+		});
+	}
+
+	// CoarseCorrection() with the coarser level on the processes of level
+	template <typename T>
+	void CoarseCorrectionOnTheSameProcesses(Level* level, VectorOf<T>& rc, VectorOf<T>& ec, IterationResult& result)
 	{
 		if (this->Cycle == CycleType::V || this->Cycle == CycleType::W)
 		{

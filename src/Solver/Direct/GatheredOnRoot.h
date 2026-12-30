@@ -16,7 +16,6 @@ class GatheredOnRoot
 {
 private:
 	const Communicator& _group;
-	vector<int> _rows; // of each process of the group, on its root
 
 public:
 	// group: consecutive processes of A's communicator, this one among them. On the root of group, factorizeRows(rows,
@@ -31,7 +30,7 @@ public:
 		for (BigNumber i = 0; i < rows.rows(); i++)
 			rowNonZeros[i] = rows.outerIndexPtr()[i + 1] - rows.outerIndexPtr()[i];
 		const GlobalNumber* columns = rows.innerIndexPtr();
-		vector<GlobalNumber> allRowNonZeros = _group.GatherV(rowNonZeros, 0, &_rows);
+		vector<GlobalNumber> allRowNonZeros = _group.GatherV(rowNonZeros);
 		vector<GlobalNumber> allColumns = _group.GatherV(vector<GlobalNumber>(columns, columns + rows.nonZeros()));
 		vector<double> allValues = _group.GatherV(vector<double>(rows.valuePtr(), rows.valuePtr() + rows.nonZeros()));
 		GlobalNumber firstRow = A.RowMap->Begin * A.RowBlockSize; // on the root, the first row of the group
@@ -68,13 +67,23 @@ public:
 	template <class Solve>
 	Vector SolveWith(const Vector& b, Solve solve) const
 	{
-		vector<double> all = _group.GatherV(vector<double>(b.data(), b.data() + b.rows()));
-		if (_group.IsRoot())
+		return SolveWith<double>(_group, b, solve);
+	}
+
+	// The same for any vector of precision T, without a matrix: b, the rows of this process; on the root of group,
+	// solve(all), all the rows gathered in rank order; its result scattered back, the rows of each process to it (also
+	// the coarse correction of a level gathered on the process 0, Multigrid::CoarseCorrection()). Collective on group.
+	template <typename T, class Solve>
+	static VectorOf<T> SolveWith(const Communicator& group, const VectorOf<T>& b, Solve solve)
+	{
+		vector<int> rows; // of each process, on the root
+		vector<T> all = group.GatherV(vector<T>(b.data(), b.data() + b.rows()), 0, &rows);
+		if (group.IsRoot())
 		{
-			Vector x = solve(Eigen::Map<const Vector>(all.data(), all.size()));
+			VectorOf<T> x = solve(Eigen::Map<const VectorOf<T>>(all.data(), all.size()));
 			all.assign(x.data(), x.data() + x.rows());
 		}
-		vector<double> local = _group.ScatterV(all, _rows, b.rows());
-		return Eigen::Map<const Vector>(local.data(), local.size());
+		vector<T> local = group.ScatterV(all, rows, b.rows());
+		return Eigen::Map<const VectorOf<T>>(local.data(), local.size());
 	}
 };

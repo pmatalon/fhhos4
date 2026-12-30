@@ -356,6 +356,7 @@ private:
 	// setup of the coarser levels; in single precision, also rounded: the operator of the cycle)
 	shared_ptr<const IndexMap> _coarseFaceMap;
 	DistributedMatrixOf<T> _distributedAc;
+	bool _coarseLevelRedistributed = false; // the coarser level gathered on the process 0: its operator Ac there (Level::Redistributed)
 	DistributedMatrix _extractedOperator;
 	DistributedMatrixOf<float> _singleExtractedOperator;
 	// The prolongations of the coarsening passes of this level, P_1 (the faces of this level) to P_n (KeepPassProlongations),
@@ -642,14 +643,38 @@ public:
 		this->A_T_Fc = std::move(A_T_Fc);
 		this->A_F_Tc = std::move(A_F_Tc);
 		_coarseFaceMap = passFaceMap;
-		// The operator of the level, assembled once (the rows of the coarse faces of other processes added to theirs), in
-		// precision T: its local rows in double, freed after the assembly
 		phase.Switch(SetupTimes::CoarseOperators);
+		_coarseLevelRedistributed = this->RedistributeCoarseLevel && this->RedistributeCoarseLevel(_coarseFaceMap->GlobalSize * fbs);
+		if (_coarseLevelRedistributed)
 		{
-			SparseMatrix localRows = LocalOp->Current.Assemble(_coarseFaceMap->NLocal());
-			_distributedAc = DistributedMatrixOf<T>::AssembleFromLocalRows(_coarseFaceMap, localRows, fbs);
+			// The coarse level gathered on the process 0: the local matrices of the coarse cells of all the processes,
+			// its operator assembled there from them as on one process (in precision T, the sums in double), in the
+			// global numbering of the coarse faces
+			const Communicator& comm = *_coarseFaceMap->Comm;
+			LocalOp->Next.GatherOnRoot(LocalOp->Current, *_coarseFaceMap);
+			CollectiveCheck(comm, [&]()
+			{
+				if (!comm.IsRoot())
+					return;
+				LocalOp->Current.Swap(LocalOp->Next);
+				GlobalNumber nFaces = _coarseFaceMap->GlobalSize;
+				size_t nValues = LocalOp->Current.ValuesStart[LocalOp->Current.NCells()]; // at least the non-zeros of the operator
+				if (nFaces * fbs > numeric_limits<SparseMatrixIndex>::max() || nValues > (size_t)numeric_limits<SparseMatrixIndex>::max())
+					Utils::FatalError("The coarse level gathered on the process 0 (" + to_string(nFaces * fbs) + " rows, local matrices of " + to_string(nValues) + " coefficients) exceeds the index type: compile fhhos4 with -DENABLE_64BIT_INDEX=ON.");
+				this->Ac = LocalOp->Current.template Assemble<T>(nFaces);
+				LocalOp->Assembled = &this->Ac;
+			});
 		}
-		LocalOp->AssembledDistributed = &_distributedAc;
+		else
+		{
+			// The operator of the level, assembled once (the rows of the coarse faces of other processes added to theirs),
+			// in precision T: its local rows in double, freed after the assembly
+			{
+				SparseMatrix localRows = LocalOp->Current.Assemble(_coarseFaceMap->NLocal());
+				_distributedAc = DistributedMatrixOf<T>::AssembleFromLocalRows(_coarseFaceMap, localRows, fbs);
+			}
+			LocalOp->AssembledDistributed = &_distributedAc;
+		}
 		// The prolongation: the rows of the faces of the process
 		phase.Switch(SetupTimes::Prolongations);
 		SparseMatrix P = ChainFromCoarseSide(chainedPassP);
@@ -2394,8 +2419,19 @@ public:
 			}
 			else if (this->IsDistributed())
 			{
-				coarse->template DistributedOperatorOf<T>() = &_distributedAc;
-				coarse->Op() = &_distributedAc.Diag;
+				// Gathered on the process 0: its operator there, of one process; on all the processes, its blocks and its
+				// faces (FaceMap: the layout of the coarse vectors of this level)
+				if (_coarseLevelRedistributed)
+				{
+					coarse->Redistributed = true;
+					if (_coarseFaceMap->Comm->IsRoot())
+						coarse->Op() = &Ac;
+				}
+				else
+				{
+					coarse->template DistributedOperatorOf<T>() = &_distributedAc;
+					coarse->Op() = &_distributedAc.Diag;
+				}
 				coarse->A_T_T = UsesCellBlocks() ? &A_T_Tc : nullptr;
 				coarse->A_T_F = &A_T_Fc;
 				coarse->A_F_F = nullptr;
