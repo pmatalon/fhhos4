@@ -479,7 +479,8 @@ namespace fhhos4
 		                   // with the precision of the levels (single or double, and why if MixedPrecision is not
 		                   // applied), the time of each phase of the setup and the share of each level, the residual at
 		                   // each iteration, and the time of each phase of the solve (smoothing, restrictions, Krylov
-		                   // method...) and the share of each level.
+		                   // method...), the share of each level and its visits (the cycles on it; on the coarsest
+		                   // level, its solves).
 		                   // On several processes: the messages of the process of rank 0.
 
 #if FHHOS4_MPI

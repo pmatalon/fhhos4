@@ -606,6 +606,7 @@ private:
 	{
 		constexpr bool single = std::is_same_v<T, float>;
 		SolveTimes::Scope phase(SolveTimes::RestOfCycles, level->Number);
+		SolveTimes::Current.CountVisit(level->Number);
 
 		if constexpr (!single)
 		{

@@ -12,6 +12,7 @@ struct PhaseTimes
 {
 	std::chrono::steady_clock::time_point Start = std::chrono::steady_clock::now();
 	std::vector<std::array<double, NPhases>> Seconds; // per level
+	std::vector<long> Visits; // per level: the cycles on it (the solve; on the coarsest level, its solves)
 	int RunningPhase = -1; // and its level; -1: none
 	int RunningLevel = -1;
 	std::chrono::steady_clock::time_point RunningSince;
@@ -24,6 +25,13 @@ struct PhaseTimes
 	double SecondsSinceStart() const
 	{
 		return std::chrono::duration<double>(std::chrono::steady_clock::now() - Start).count();
+	}
+
+	void CountVisit(int level)
+	{
+		if (level >= (int)Visits.size())
+			Visits.resize(level + 1);
+		Visits[level]++;
 	}
 
 	// Adds the time of the running phase, then runs phase on level (-1: none)

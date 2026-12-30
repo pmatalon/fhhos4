@@ -91,12 +91,13 @@ namespace fhhos4
 			return chrono::duration<double>(chrono::steady_clock::now() - start).count();
 		}
 
-		// Verbosity 3: the time of each phase (seconds[level][phase], summed over the levels) and its share of total, those under
-		// 2% in "Others" with the time outside the phases; then the share of each level. The columns as wide as their
-		// largest value (a setup of minutes).
-		template <size_t NPhases>
-		void PrintTimes(const vector<string>& names, const vector<array<double, NPhases>>& seconds, double total, int levels, bool distributed)
+		// Verbosity 3: the time of each phase (times.Seconds[level][phase], summed over the levels) and its share of total,
+		// those under 2% in "Others" with the time outside the phases; then the share of each level, and its visits if counted
+		// (the solve). The columns as wide as their largest value (a setup of minutes).
+		template <int NPhases>
+		void PrintTimes(const vector<string>& names, const PhaseTimes<NPhases>& times, double total, int levels, bool distributed)
 		{
+			const vector<array<double, NPhases>>& seconds = times.Seconds;
 			array<double, NPhases> phaseSeconds{};
 			vector<double> levelSeconds(max(levels, (int)seconds.size()));
 			for (size_t l = 0; l < seconds.size(); l++)
@@ -133,6 +134,13 @@ namespace fhhos4
 			for (size_t l = 0; l < levelSeconds.size(); l++)
 				cout << (l == 0 ? "  " : "   ") << l << ": " << fixed << setprecision(1) << 100 * levelSeconds[l] / total << " %";
 			cout << endl;
+			if (!times.Visits.empty())
+			{
+				cout << "\t" << left << setw(nameWidth) << "Visits" << right;
+				for (size_t l = 0; l < times.Visits.size(); l++)
+					cout << (l == 0 ? "  " : "   ") << l << ": " << times.Visits[l];
+				cout << endl;
+			}
 		}
 
 		// The CSR format of a view: RowPointers[0] = 0 and non-decreasing, the columns in [0, Cols) and strictly increasing
@@ -734,7 +742,7 @@ namespace fhhos4
 				return;
 			double total = SetupTimes::Current.SecondsSinceStart();
 			cout << "fhhos4: setup of " << Multigrid->NumberOfLevels() << " levels" << (IsDistributed() ? " on " + to_string(Comm.Size()) + " processes" : "") << " in " << fixed << setprecision(3) << total << " s" << endl;
-			PrintTimes(vector<string>(begin(SetupTimes::Names), end(SetupTimes::Names)), SetupTimes::Current.Seconds, total, Multigrid->NumberOfLevels(), IsDistributed());
+			PrintTimes(vector<string>(begin(SetupTimes::Names), end(SetupTimes::Names)), SetupTimes::Current, total, Multigrid->NumberOfLevels(), IsDistributed());
 		}
 
 		// Solver::SingularMatrix, after the setup of the multigrid: the kernel of A, the multigrid's (the interpolation of 1
@@ -1001,7 +1009,7 @@ namespace fhhos4
 				vector<string> names(begin(SolveTimes::Names), end(SolveTimes::Names));
 				string& krylovName = names[SolveTimes::Krylov];
 				krylovName = _impl->Krylov == fhhos4::Krylov::None ? "Iterations outside the cycles" : krylovName + (_impl->Krylov == fhhos4::Krylov::FCG ? " (FCG)" : " (GCR)");
-				PrintTimes(names, SolveTimes::Current.Seconds, total, _impl->Multigrid->NumberOfLevels(), _impl->IsDistributed());
+				PrintTimes(names, SolveTimes::Current, total, _impl->Multigrid->NumberOfLevels(), _impl->IsDistributed());
 			}
 		}
 		return result;
