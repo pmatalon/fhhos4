@@ -894,6 +894,36 @@ TEST(UAMGLibrary, VectorComponents)
 	}
 }
 
+// The first component fixed on some faces, as Code_Aster's AFFE_CHAR_CINE (DX = 0 on a symmetry plane): the rows and
+// columns of its DoFs zeroed, 1 on the diagonal, the faces kept whole. Their first column is zero (the components
+// interleaved): their cells come from the other columns. The second component is the scalar system: its solution.
+TEST(UAMGLibrary, FirstComponentFixedOnSomeFaces)
+{
+	HybridSystem system(32);
+	Eigen::MatrixXd I = Eigen::MatrixXd::Identity(2, 2);
+	Blocks blocks = Kron(Blocks{ system.A_TT, system.A_TF, system.A_FT, system.A_FF }, I, I, I);
+	auto fixed = [](Eigen::Index faceDoF) { return faceDoF % 2 == 0 && faceDoF / 2 % 7 == 0; }; // a face in 7
+	blocks.A_TF.prune([&](auto, auto j, auto) { return !fixed(j); });
+	blocks.A_FF.prune([&](auto i, auto j, auto) { return !fixed(i) && !fixed(j); });
+	for (Eigen::Index i = 0; i < blocks.A_FF.rows(); i += 14)
+		blocks.A_FF.coeffRef(i, i) = 1;
+	blocks.A_FF.makeCompressed();
+
+	Eigen::VectorXd b_T = Eigen::VectorXd::Random(system.A_TT.rows()), b_F = Eigen::VectorXd::Random(system.A_FF.rows());
+	fhhos4::Solver scalar = ToySolver(), vector = ToySolver();
+	scalar.SetupSym(system.A_TT, system.A_TF, system.A_FF, system.CellInterpOfOne, system.FaceInterpOfOne);
+	Eigen::VectorXd x_T(b_T.size()), x_F = Eigen::VectorXd::Zero(b_F.size());
+	EXPECT_TRUE(scalar.Solve(b_T, b_F, x_T, x_F).Converged);
+	vector.VectorComponents = 2;
+	vector.SetupSym(blocks.A_TT, blocks.A_TF, blocks.A_FF, Constants(system.CellInterpOfOne, blocks.A_TT.rows(), 2), Constants(system.FaceInterpOfOne, blocks.A_FF.rows(), 2));
+	Eigen::VectorXd y_T(2 * b_T.size()), y_F = Eigen::VectorXd::Zero(2 * b_F.size());
+	EXPECT_TRUE(vector.Solve(OnEachComponent(b_T, 2), OnEachComponent(b_F, 2), y_T, y_F).Converged);
+	EXPECT_LT((y_T(Eigen::seqN(1, x_T.size(), 2)) - x_T).norm() / x_T.norm(), 1e-8);
+	EXPECT_LT((y_F(Eigen::seqN(1, x_F.size(), 2)) - x_F).norm() / x_F.norm(), 1e-8);
+	for (Eigen::Index i = 0; i < y_F.size(); i += 14)
+		EXPECT_NEAR(y_F[i], b_F[i / 2], 1e-8);
+}
+
 // SingularMatrix with n components: the kernel of the n constants (the pure Neumann system ⊗ I_n), n pinned DoFs on the
 // coarsest level, the right-hand side projected on each component: the iterations and the solution of the scalar
 // system, on each component, with a compatible and an incompatible right-hand side, with both prolongations

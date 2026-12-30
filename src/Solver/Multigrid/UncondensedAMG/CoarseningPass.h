@@ -152,48 +152,31 @@ public:
 			}
 		}
 
-		// Cells of the faces, from the first column of each face (HybridAlgebraicMesh::Build()): the cells with a non-zero
-		// in it, increasing
-		auto firstColumnFaces = [&](BigNumber e, vector<BigNumber>& faces)
-		{
-			faces.clear();
-			for (int k = 0; k < cbs; ++k)
-				for (SparseMatrix::InnerIterator it(A_T_F, e * cbs + k); it; ++it)
-					if (it.col() % fbs == 0 && (cbs == 1 || find(faces.begin(), faces.end(), it.col() / fbs) == faces.end()))
-						faces.push_back(it.col() / fbs);
-		};
+		// Cells of the faces, the transpose of CellFaces (a non-zero in any column of the face: its first one may be a
+		// fixed DoF, e.g. DX = 0 on a symmetry plane, the components interleaved), increasing
 		UninitializedVector<int> nFaceCells;
 		ParallelAssign(nFaceCells, NFaces, 0);
-		#pragma omp parallel
+		#pragma omp parallel for
+		for (BigNumber e = 0; e < NCells; ++e)
 		{
-			vector<BigNumber> faces;
-			#pragma omp for
-			for (BigNumber e = 0; e < NCells; ++e)
+			for (int a = 0; a < CellFaces.Size(e); ++a)
 			{
-				firstColumnFaces(e, faces);
-				for (BigNumber f : faces)
-				{
-					#pragma omp atomic
-					nFaceCells[f]++;
-				}
+				#pragma omp atomic
+				nFaceCells[CellFaces[e][a]]++;
 			}
 		}
 		FaceCells.Allocate(NFaces, [&](BigNumber f) { return nFaceCells[f]; });
 		ParallelAssign(nFaceCells, NFaces, 0);
-		#pragma omp parallel
+		#pragma omp parallel for
+		for (BigNumber e = 0; e < NCells; ++e)
 		{
-			vector<BigNumber> faces;
-			#pragma omp for
-			for (BigNumber e = 0; e < NCells; ++e)
+			for (int a = 0; a < CellFaces.Size(e); ++a)
 			{
-				firstColumnFaces(e, faces);
-				for (BigNumber f : faces)
-				{
-					int q;
-					#pragma omp atomic capture
-					q = nFaceCells[f]++;
-					FaceCells[f][q] = e;
-				}
+				BigNumber f = CellFaces[e][a];
+				int q;
+				#pragma omp atomic capture
+				q = nFaceCells[f]++;
+				FaceCells[f][q] = e;
 			}
 		}
 		#pragma omp parallel for
