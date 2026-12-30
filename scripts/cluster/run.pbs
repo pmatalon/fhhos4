@@ -7,7 +7,8 @@
 # fhhos4 on a node of a cluster without internet: unpacks the env, builds, runs ctest, then measures U-AMG through the
 # library: strong and weak scaling, the threads bound to their cores, the cores on one socket or two, -march=native, the
 # node's memory bandwidth, threads against processes on the large cases, the NUMA placement; on several nodes
-# (select=<nodes>:..., place=scatter), MPI across them, over UCX and over TCP. Writes the logs in
+# (select=<nodes>:..., place=scatter), MPI across them, over UCX and over TCP; code_aster's HHO elasticity with fhhos4
+# against HPDDM (the steps aster_*, not in the default STEPS: their section below). Writes the logs in
 # <base>/results/<name>-<job>/ (a few MB; scripts/cluster/collect.sh archives them to bring back). Deletes nothing: the
 # env, the builds and the meshes stay in <base> for the next jobs (each step reuses what is there).
 #
@@ -51,6 +52,7 @@ else
 	STRONG=("-k 0 -n 32" "-k 2 -n 12"); LARGE=("-k 0 -n 64" "-k 2 -n 32"); WEAK_N0=16; THREADS_CASES=("${LARGE[@]}")
 fi
 REPS=${REPS:-3}
+REPS_ASTER=${REPS_ASTER:-2}  # the runs of each case of the steps aster_node and aster_nodes
 
 # The first CPU of each physical core of the job (its affinity), as "<NUMA node> <CPU>", by node then CPU.
 cores() {
@@ -96,13 +98,13 @@ scale() {
 }
 tag() { echo "$*" | sed 's/.*-k \([0-9]*\) -n \([0-9]*\).*/k\1n\2/'; }
 
-step_env() {
-	[ -f "$ENV_DIR/.unpacked" ] && { echo "$ENV_DIR: unpacked by an earlier job"; return 0; }
-	local tarball=$BASE/fhhos4-env-$HASH.tar.gz
-	[ -f "$tarball" ] || { echo "$tarball not found: copy it there (pack.sh made it)"; return 1; }
-	rm -rf "$ENV_DIR" && mkdir -p "$ENV_DIR" && tar xzf "$tarball" -C "$ENV_DIR" &&
-		"$ENV_DIR/bin/python" "$ENV_DIR/bin/conda-unpack" && touch "$ENV_DIR/.unpacked"
+# unpack <tarball> <directory>: a conda-pack env, once (the next jobs reuse it).
+unpack() {
+	[ -f "$2/.unpacked" ] && { echo "$2: unpacked by an earlier job"; return 0; }
+	[ -f "$1" ] || { echo "$1 not found: copy it there"; return 1; }
+	rm -rf "$2" && mkdir -p "$2" && tar xzf "$1" -C "$2" && "$2/bin/python" "$2/bin/conda-unpack" && touch "$2/.unpacked"
 }
+step_env() { unpack "$BASE/fhhos4-env-$HASH.tar.gz" "$ENV_DIR"; }
 step_machine() {
 	echo "== job"; date; hostname; echo "sources $NAME, env $HASH, job $JOB, base $BASE"; cat "$SRC/COMMIT"
 	env | grep -E '^(PBS_|NCPUS|OMP_|MPIR_|FI_|UCX_)' | sort
@@ -295,6 +297,122 @@ step_native() {
 		BIN_DIR=$BUILD_TREE-native scale native/$(tag $case) "$COMPACT" "1,1 1,$MAX $MAX,1" $CUBE $case
 	done
 }
+
+# code_aster: HHO linear elasticity (the cases of bench.comm: the cube, ssnv303e's plate "beam", sslp116e's plate bent
+# by a temperature gradient; 3D_HHO k = l = 1, ParallelMesh), fhhos4's PETSc preconditioner (the adapter
+# fhhos4_aster.py) against code_aster's PRE_COND="HPDDM" (GenEO), one process per core, one thread each. Needs
+# scripts/cluster/aster/ in the tree (bench.comm, fhhos4_aster.py and the meshes *.mmed, copied from the code_aster
+# workspace, and env-hash) and <base>/aster-env-<hash>.tar.gz (code_aster and PETSc with HPDDM, OpenMPI:
+# ~/code/fhhos4-aster/conda). Each run: results/<name>-<job>/aster/<step>/<run>.{comm,export,log}.
+ASTER_DIR=$SRC/scripts/cluster/aster
+ASTER_ENV=$BASE/envs/aster-$(cat "$ASTER_DIR/env-hash" 2> /dev/null)
+ASTER_BUILD=$BUILD_TREE-aster
+# conda-forge's OpenMPI has no PBS support: started over ssh on the job's nodes (its PATH to the other nodes' processes),
+# the ranks on consecutive cores, node after node (PBS_NODEFILE: each node once per core of the job). Its session
+# directory (the shared memory's backing files) in /dev/shm: PBS's TMPDIR is on GPFS.
+ASTER_MPIEXEC="mpiexec --prefix $ASTER_ENV ${PBS_NODEFILE:+--hostfile $PBS_NODEFILE} --map-by core --bind-to core -x PATH --prtemca prte_tmpdir_base /dev/shm"
+aster_activate() {  # in the steps' subshells
+	[ -f "$ASTER_ENV/.unpacked" ] || { echo "$ASTER_ENV: not there (step aster_build)"; exit 1; }
+	set +u; source "$ASTER_ENV/bin/activate"; set -u; export OMP_NUM_THREADS=1
+}
+# aster_run <step> <case> <refine> <solver> <processes> [VAR=value...]: one run; its parameters at the top of its
+# command file, which every process reads (OpenMPI doesn't forward the environment to the other nodes).
+aster_run() {
+	local dir=$OUT/aster/$1 case=$2 refine=$3 solver=$4 procs=$5 name variable
+	shift 5
+	name=$case$refine-$solver-p$procs${*:+$(printf -- '-%s' "$@")}
+	mkdir -p "$dir"
+	{
+		echo "import os, sys"
+		# LOG_VIEW: PETSc's events after the solve (rank 0), the setup and the solve broken down
+		echo "os.environ.update(CASE='$case', REFINE='$refine', SOLVER='$solver', LOG_VIEW='1', MESH_DIR='$ASTER_DIR'," \
+			"FHHOS4_PETSC_LIB='$ASTER_BUILD/lib/libfhhos4_petsc.so')"
+		for variable in "$@"; do echo "os.environ['${variable%%=*}'] = '${variable#*=}'"; done
+		echo "sys.path[:0] = ['$ASTER_BUILD/python', '$ASTER_DIR']"
+		cat "$ASTER_DIR/bench.comm"
+	} > "$dir/$name.comm"
+	printf 'P time_limit 1200\nP memory_limit 8000\nP ncpus 1\nP mpi_nbcpu %s\nP mpi_nbnoeud %s\nF comm %s D 1\n' \
+		$procs $(((procs + MAX - 1) / MAX)) "$dir/$name.comm" > "$dir/$name.export"
+	(cd "$dir" && timeout 1500 run_aster "$name.export" > "$name.log" 2>&1)  # one slow run: not the job's walltime
+	echo "$(date +%T) $name: exit $?, $(grep -a -h -o 'STAT_NON_LINE [0-9.]* s' "$dir/$name.log")"
+}
+# aster_cases <step> <repetitions> "<case> <refine> <processes> [VAR=value...]"...: the solvers (SOLVERS, default fhhos4
+# and HPDDM) interleaved on each case.
+aster_cases() {
+	local step=$1 reps=$2 case rep solver words
+	shift 2
+	for case in "$@"; do
+		read -r -a words <<< "$case"
+		for ((rep = 1; rep <= reps; rep++)); do
+			for solver in ${SOLVERS:-fhhos4 hpddm}; do
+				aster_run $step ${words[0]} ${words[1]} $solver "${words[@]:2}" REP=$rep
+			done
+		done
+	done
+}
+# The env unpacked; run_aster's working directories on the file system shared by the nodes (each process runs in it),
+# its mpiexec over the nodes of this job; fhhos4's library with the PETSc preconditioner and its Python module.
+step_aster_build() (
+	[ -d "$ASTER_DIR" ] || { echo "skipped: no scripts/cluster/aster in this tree"; exit 0; }
+	unpack "$BASE/aster-env-$(cat "$ASTER_DIR/env-hash").tar.gz" "$ASTER_ENV" || exit 1
+	aster_activate
+	mkdir -p "$BASE/tmp"
+	python3 - "$ASTER_ENV/share/aster/config.json" "$BASE/tmp" "$ASTER_MPIEXEC -n {mpi_nbcpu} --tag-output {program}" << 'EOF' || exit 1
+import json, sys
+path, tmp, mpiexec = sys.argv[1:]
+with open(path) as f:
+    config = json.load(f)
+config.update(tmpdir=tmp, shared_tmpdir=tmp, mpiexec=mpiexec)
+with open(path, "w") as f:
+    json.dump(config, f, indent=4)
+print(json.dumps(config, indent=4))
+EOF
+	cmake -S "$SRC" -B "$ASTER_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_MPI=ON -DENABLE_PETSC_PC=ON \
+		-DENABLE_PYTHON=ON -DMAX_COMPILE_JOBS=$BUILD_JOBS && cmake --build "$ASTER_BUILD" || exit 1
+	run_aster --version; grep -E 'PETSC_HAVE_(HPDDM|MUMPS)' "$ASTER_ENV/include/petscconf.h"; ls "$ASTER_ENV"/lib/libhpddm_petsc*
+)
+# OpenMPI on all the nodes (where its ranks run, the transport its MPI_Init() selects, the file systems of its session
+# directory), then the smallest cube with both solvers on all the processes: the end-to-end check of the steps after it.
+step_aster_probe() (
+	aster_activate
+	local total=$((NODES > 0 ? NODES * MAX : MAX))
+	echo "== $ASTER_MPIEXEC -n $total"
+	timeout 120 $ASTER_MPIEXEC -n $total bash -c 'echo $(hostname) $(grep Cpus_allowed_list /proc/self/status) $(df -h --output=fstype,avail /tmp /dev/shm | tail -n +2 | tr -s " \n" " ")' | sort | uniq -c
+	ompi_info | grep -E 'MCA (pml|btl|mtl|plm|ras)'; ucx_info -d 2>&1 | grep -E 'Transport|Device' | sort -u
+	timeout 120 $ASTER_MPIEXEC -n $total --mca pml_base_verbose 10 python3 -c 'from mpi4py import MPI' 2>&1 | grep -E 'select' | sed 's/^\[[^]]*\]//' | sort | uniq -c
+	aster_cases probe 1 "cube $( [ "$QUICK" = 1 ] && echo 3 || echo 4) $total"  # 16 cells per process
+)
+# One node, fhhos4 only (HPDDM's measured in job 3237008): the weak scaling's first points (~40k unknowns per process:
+# 167k on 4, 1.3M on 32) and the strong scaling of 1.3M, without the symmetry test of that job. QUICK: also the cases
+# of the step aster_nodes, small, with both solvers (that step needs several nodes).
+step_aster_node() (
+	aster_activate
+	if [ "$QUICK" = 1 ]; then
+		SOLVERS=fhhos4 aster_cases node 1 "cube 3 2"
+		aster_cases node 1 "beam 1 4" "sslp116 0 4 RESI_RELA=1e-9"
+	else
+		SOLVERS=fhhos4 aster_cases node $REPS_ASTER "cube 4 4" "cube 5 8" "cube 5 16" "cube 5 32"
+	fi
+)
+# Several nodes: the weak scaling's last point (10.3M unknowns on 256 processes, 8 nodes), the strong scaling of 10.3M
+# (128: not 64, beyond code_aster's CPU limit for HPDDM in job 3237008) and of 1.3M, HPDDM's 60 modes per subdomain at
+# 10.3M, then ssnv303e's plate refined 3 times (2.5M unknowns, a thin plate) on 32 to 256 processes, and sslp116e's
+# refined twice (6.6M unknowns, symmetry planes: one component fixed on its sides) on 128 and 256, at the test's
+# RESI_RELA 1e-9 (at 1e-6, two Newton iterations with both solvers). The processes fill the nodes in order (32 each).
+step_aster_nodes() (
+	[ "$NODES" -gt 1 ] || { echo "skipped: one node"; exit 0; }
+	aster_activate
+	local total=$((NODES * MAX))
+	if [ "$QUICK" = 1 ]; then
+		aster_cases nodes 1 "cube 3 $total" "beam 1 $total" "sslp116 0 $total RESI_RELA=1e-9"
+		exit 0
+	fi
+	aster_cases nodes $REPS_ASTER "cube 6 $total" "cube 6 $((total / 2))"
+	aster_run nodes cube 6 hpddm $total NB_MODE=60
+	aster_cases nodes $REPS_ASTER "cube 5 $total" "cube 5 $((total / 2))" "cube 5 $((total / 4))"
+	aster_cases nodes $REPS_ASTER "beam 3 $total" "beam 3 $((total / 2))" "beam 3 $((total / 4))" "beam 3 $((total / 8))"
+	aster_cases nodes $REPS_ASTER "sslp116 2 $total RESI_RELA=1e-9" "sslp116 2 $((total / 2)) RESI_RELA=1e-9"
+)
 
 run() {
 	local start=$SECONDS status
