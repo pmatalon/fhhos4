@@ -578,6 +578,10 @@ TEST(PETScPC, Errors)
 	EXPECT_NE(noNearNullSpace.Solve(KSPFCG, "nonullspace_", Degrees).ErrorCode, PETSC_SUCCESS);
 	PETScSystem constant(0, 2, true, NearNullSpace::Constant);
 	EXPECT_NE(constant.Solve(KSPFCG, "constant_", Degrees + " -pc_fhhos4_vector_components 2").ErrorCode, PETSC_SUCCESS);
+	EXPECT_EQ(LastError.find("MAT_SYMMETRIC"), string::npos) << LastError;
+	// The non-symmetric setup's errors tell how to get the symmetric one
+	EXPECT_NE(constant.Solve(KSPFCG, "constantnonsym_", Degrees + " -pc_fhhos4_vector_components 2 -pc_fhhos4_symmetric false").ErrorCode, PETSC_SUCCESS);
+	EXPECT_NE(LastError.find("MatSetOption(A, MAT_SYMMETRIC, PETSC_TRUE) or -pc_fhhos4_symmetric"), string::npos) << LastError;
 	EXPECT_NE(system.Solve(KSPFCG, "blocksize_", Degrees + " -pc_fhhos4_vector_components 7").ErrorCode, PETSC_SUCCESS);
 	Mat monolithic;
 	PetscCallAbort(PETSC_COMM_WORLD, MatConvert(system.P, MATAIJ, MAT_INITIAL_MATRIX, &monolithic));

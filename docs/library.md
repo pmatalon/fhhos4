@@ -179,7 +179,9 @@ compiled into it: moving into PETSc, `src/ksp/pc/impls`, means installing this h
   `MatSeqAIJGetArrayRead()`; `MatMPIAIJGetSeqAIJ()` on several processes), released after the setup. One process: the
   blocks as Eigen maps of PETSc's arrays (copies by Eigen if `PetscInt` is not `SparseIndex`), `A_FT` copied (the solves
   read it). Several: `A_TT`'s diagonal part, the others by `MergeOffDiag()` (its errors local: reduced before the
-  setup). The symmetric setup if `MatIsSymmetricKnown()` or `MatIsSPDKnown()`, or with `-pc_fhhos4_symmetric`.
+  setup). The symmetric setup if `MatIsSymmetricKnown()` or `MatIsSPDKnown()`, or with `-pc_fhhos4_symmetric` (never
+  `MatIsSymmetric()`: on MPIAIJ each process fetches the rows of all the others); the library's errors of the
+  non-symmetric setup get the PETSc way to the symmetric one appended.
 - Application (`PCApply_FHHOS4()`): `Solve(r_T, r_F, z_T, z_F)` on the parts of the vectors (`VecGetSubVector()` with
   the index sets: plain vectors, or VECNEST ones, whose `VecGetSubVector()` takes the MATNEST's index sets; also for
   the near null space; with an AIJ operator's index sets, not contiguous, a copy through a scatter each time), `z_F`

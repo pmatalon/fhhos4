@@ -144,7 +144,8 @@ At degree 0 on one component, it can be the constant vector (`MatNullSpaceCreate
 
 The symmetric setup if the operator is known to be symmetric
 (`MatSetOption(A, MAT_SYMMETRIC, PETSC_TRUE)`, or `MAT_SPD`) or with `-pc_fhhos4_symmetric`, the non-symmetric one
-otherwise.
+otherwise: the coefficients are not tested. The rigid body rotations in the near null space need the symmetric
+setup; the errors of the non-symmetric setup recall how to get it.
 
 ### The Krylov method
 

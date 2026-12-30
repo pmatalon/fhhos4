@@ -446,6 +446,8 @@ namespace
 			catch (const fhhos4::Error& e) // collective: raised on all the processes
 			{
 				error = e.what();
+				if (!symmetric) // the library's messages name its C++ setups (e.g. "SetupSym() only")
+					error += " (the non-symmetric setup: the operator is not known to be symmetric; if it is, MatSetOption(A, MAT_SYMMETRIC, PETSC_TRUE) or -pc_fhhos4_symmetric)";
 			}
 		}
 		for (Block* block : { &tt, &tf, &ft, &ff })
