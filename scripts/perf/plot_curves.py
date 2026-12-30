@@ -5,8 +5,9 @@ one node (step omp), the degrees k = 0, 1, 2 side by side. Strong scaling: the s
 (its fewest cores), the dashed lines the ideal one.
 
 Usage: plot_curves.py <output dir> <results dir>...
-Each results directory: results/<tree>-<job> of a job (its weak/, strongnodes/, omp/). Writes mpi_weak.svg,
-mpi_strong.svg and openmp.svg. Needs matplotlib.
+Each results directory: results/<tree>-<job> of a job (its weak/, strongnodes/, omp/); the points of a curve may come from
+several jobs (run.pbs's PMIN: those of one node in a job of one node). Writes mpi_weak.svg, mpi_strong.svg and
+openmp.svg. Needs matplotlib.
 """
 import math
 import re
@@ -24,6 +25,7 @@ from plot_scaling import parse_summary
 DEGREES = {0: "#257de0", 1: "#f47230", 2: "#00b894"}  # the first three categorical slots: distinct in all pairs
 INK, INK_2, GRID, IDEAL, SURFACE = "#191919", "#666666", "#e6e6e6", "#a3a3a3", "#ffffff"
 PHASES = (("Setup", 2), ("Solve", 3))
+CORES_PER_NODE = 128  # the MPI runs: one process per core of whole `par` nodes (run.pbs, CPUS)
 
 plt.rcParams.update({
     "font.size": 9, "text.color": INK, "axes.labelcolor": INK_2, "axes.edgecolor": INK_2,
@@ -34,13 +36,14 @@ plt.rcParams.update({
 
 
 def cases(directories, step, pattern):
-    """{match groups (ints): rows of parse_summary()} of the cases of a step, its directory names matching pattern."""
+    """{match groups (ints): rows of parse_summary()} of the cases of a step, its directory names matching pattern, the
+    rows of a case in several directories together."""
     found = {}
     for directory in directories:
         for summary in sorted((directory / step).glob("*/summary.txt")):
             m = re.fullmatch(pattern, summary.parent.name)
             if m:
-                found[tuple(int(g) for g in m.groups())] = parse_summary(summary)
+                found.setdefault(tuple(int(g) for g in m.groups()), []).extend(parse_summary(summary))
     return found
 
 
@@ -96,7 +99,7 @@ def mpi_weak(directories, out):
         ax.set_ylabel(f"{phase} (s)" if i != 4 else "FCG iterations")
         ax.set_title(phase, loc="left", fontsize=10)
         if i != 4:
-            node_boundary(ax, 32)
+            node_boundary(ax, CORES_PER_NODE)
     axes[0].legend(fontsize=8, loc="upper left")
     fig.savefig(out, metadata={"Date": None})  # no date: the same figures give the same files
     plt.close(fig)
@@ -114,7 +117,8 @@ def mpi_strong(directories, out):
             speedup(ax, [(r[0], r[i]) for r in rows], k, f"k = {k}, n = {n} (from {min(r[0] for r in rows)})")
         log2_x(ax, processes)
         log2_y(ax)
-        ax.set_xlabel("MPI processes (one core each, 32 per node)")
+        ax.set_xlabel(f"MPI processes (one core each, {CORES_PER_NODE} per node)")
+        node_boundary(ax, CORES_PER_NODE)
         ax.set_ylabel(f"{phase} speedup over the fewest processes")
         ax.set_title(phase, loc="left", fontsize=10)
     axes[0].legend(fontsize=8)

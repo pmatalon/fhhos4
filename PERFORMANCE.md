@@ -2588,19 +2588,38 @@ fewer bytes read, not more parallelism.
   coarsening going on there (PETSc GAMG's `-pc_gamg_process_eq_limit`, MueLu's repartitioning, PCTELESCOPE). Expected:
   pure MPI at 1024 near the hybrid's times. Cheaper first: `CoarseSolverMaxRowsPerProcess` = 1000 gave x0.75 / x0.67 at
   1024 over InfiniBand (a new default to measure at 256-1024).
-- **The next cluster round** (after 2026-12-30): (1) elasticity, `aster_scale` again (fixed): the curves of the
-  performance page, fhhos4 against HPDDM up to 1024; (2) the page's curves with the library's own defaults (mixed
-  precision, the harmonic extension, `KCycleMinimumOperatorReduction` 2): `run.pbs` now runs `-uamg-library-defaults`
-  (2026-12-30), so its times are not comparable with the earlier rounds' (the program's values); (3) the crash of k=0 on 1024 processes in MUMPS's setup, on 2 and on all MUMPS processes
-  (not on 1, 6, 29): a backtrace (the core of a crashing rank) and MUMPS's messages (ICNTL(4)); (4) R =
-  `CoarseSolverMaxRowsPerProcess` 1000, 2500, 5000, 20000 at 256, 512, 1024, k = 0, 1, 2, over InfiniBand: a new default;
-  (5) the setup's "Others" at 1024 (0.7 s, no timer): the timers of `instrument.py`; (6) OpenMP on a whole node: one
-  `par` node, `CPUS=128`, threads 1 to 128 in powers of 2 (the user: whole nodes, no shape fitted to several node types;
-  waiting in the queue is fine), n=73 included (the overflow's fix); (7) the nodes' types (`net.log` now lists each node's
-  processor): the 512-1024 points of this round ran partly on `seq` nodes; (8) MPI on whole nodes, 128 processes per
-  node, 1 to 1024 processes on 1 to 8 nodes (the user, 2026-12-30: enough to show the problems), instead of 32 per
-  node on cores 0-31: what assumes 32 per node to adapt (`plot_curves.py`'s "1 node" line and labels, `premesh`, the
-  code_aster cases).
+- **The cluster round prepared on 2026-12-30** (not yet run): one tree `v1.6.0-28-g140f0042-diag`, the commit with
+  diagnostics (`~/code/fhhos4-cluster/diag-v1.6.0-28-g140f0042.patch`): seven more phases in the library's setup table
+  (`[diag] ...`: the creation of the solvers and of the levels, UncondensedAMG before and after the levels, the levels'
+  sizes, the rest of the coarsening and of each level's setup, the K-cycle rule and the cycle vectors: the parts of
+  "Others"; printed from 2% of the setup), MUMPS's `ICNTL` from `FHHOS4_MUMPS_ICNTL` (its analysis and factorization:
+  silent in the solves), and a backtrace of any crashing process (signal handler, stderr; the program's frames by
+  `addr2line -f -C -e bin/fhhos4 <offset>`). The whole round passed locally in `QUICK` (every step, 4 cores). Every run with `-uamg-library-defaults` (the library's defaults: mixed precision, the harmonic extension,
+  `KCycleMinimumOperatorReduction` 2), so the times do not compare with the earlier rounds' (the program's values).
+  Whole `par` nodes, `CPUS=128` (round.sh's default now; the user: never a shape fitted to several node types, waiting
+  in the queue is fine); the meshes and their partitions are in the cluster's cache (premesh not run; it now runs on
+  one node's processes). Three jobs, the walltimes estimated from jobs 3239858-3239859 (cached partitions):
+  - Job 1, one node (2 h 30, estimated 1 h 15): `build`, `mpi` (128 processes), `ctest -R MPI_np`, `memory` (the
+    node's bandwidth), `aster_build`, `omp`: OpenMP strong and weak scaling on 1 to 128 threads (`-solver-threads`),
+    k = 0, 1, 2; the weak point of 128 threads (n=81 at k = 0, 1) covers `Parallelism::Chunk()`'s overflow fix.
+  - Job 2, 8 nodes x 128 processes after job 1 (4 h, estimated 2 h 35): `net` (UCX, OFI verbs, OFI TCP; each node's
+    processor: are they all `par`?), `weak` (1 to 1024 processes, k = 1, 0, 2; ~45 min), `strongnodes` (n=102 at
+    k = 0, 1 from 32 processes, n=60 at k=2 from 64, to 1024: the curves start inside a node; ~27 min), `crash` (k=0,
+    n=161, 1024 processes, that round's parameters: R = 20000 with `ICNTL(4)` = 3, R = 0 with 2, R = 20000 with the
+    analysis sequential on AMD's ordering: the backtrace, the phase MUMPS crashes in, whether the ordering is the cause;
+    ~5 min; the run of `weak` at k=0 on 1024 prints a backtrace too if it crashes), `hybrid` (P / 8 processes of 8
+    threads on 128, 256, 512, 1024 cores, against `weak`'s P x 1; ~26 min with 4 new partitions), `coarsesweep` (R =
+    `CoarseSolverMaxRowsPerProcess` 1000, 2500, 5000 at 256, 512, 1024 processes, k = 1, 0, 2, on `weak`'s meshes; R =
+    20000 is `weak`'s run: a new default; ~46 min, k=2's assembly the most).
+  - Job 3, 8 nodes after job 1 (4 h, estimated 1 h 20, uncertain: 82M DoFs never run): `aster_probe` (cube refined 5
+    on 1024 processes, both solvers), `aster_scale` (fhhos4 against HPDDM, the cases of 2026-12-30 up to 1024: the
+    performance page's elasticity curves).
+  Open beyond it: the `seq` nodes' processor if PBS gives them for `ncpus=128` (`nodetype=par` is refused); TCP against
+  verbs (`tcp`, not in the round); k=0's load per process (36k faces: ~10 times less work than k=1 on as many faces,
+  its times the noisiest), a larger n0 to consider (its meshes made first, `premesh`). The layout's lesson: jobs 2 and 3 wait for job 1's OpenMP (~1 h) when they need only its
+  builds (~10 min), and ~50 min of job 2 runs points of one node on 8: from the next round, the build alone in a short
+  job, then all the jobs at the same time, the points of one node in jobs of one node (`run.pbs`'s `PMIN`, `round.sh`'s
+  template): ~1 h 15 for this round's measurements instead of ~3 h 50.
 - **The NUMA follow-ups** — after the round of 2026-12-23 ("Distributed memory (MPI)"), on one node, the trees
   numafix and its next version: the pre-smoother's block inverses written first by the static split; the work vectors
   in fresh memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`, an environment variable: no code); Lanczos

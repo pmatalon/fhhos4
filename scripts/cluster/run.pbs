@@ -9,7 +9,7 @@
 # node's memory bandwidth, threads against processes on the large cases, the NUMA placement; on several nodes
 # (select=<nodes>:..., place=scatter), MPI across them, over UCX and over TCP; code_aster's HHO elasticity with fhhos4
 # against HPDDM (the steps aster_*, not in the default STEPS: their section below); the scaling curves of k = 0, 1, 2
-# (the steps premesh, omp, net, weak, strongnodes, hybrid, coarsesweep, tcp, aster_scale: their section below). Writes the logs in
+# (the steps premesh, omp, net, weak, strongnodes, crash, hybrid, coarsesweep, tcp, aster_scale: their section below). Writes the logs in
 # <base>/results/<name>-<job>/ (a few MB; scripts/cluster/collect.sh archives them to bring back). Deletes nothing: the
 # env, the builds and the meshes stay in <base> for the next jobs (each step reuses what is there).
 #
@@ -23,7 +23,9 @@
 # equal terms; their results in results/<other>-<job>). QUICK=1: small cases on at most 4 cores (a test without PBS:
 # QUICK=1 bash scripts/cluster/run.pbs). On one node, mpiexec launches by fork; on several, as MPICH finds (PBS_NODEFILE).
 # REPS: the runs of each configuration of the steps threads and numa (default 3; the others: 2). The cores used per node:
-# the job's ncpus (NCPUS, set by PBS; 32 without it).
+# the job's ncpus (NCPUS, set by PBS; 32 without it). PMIN: the points of the steps weak, strongnodes, hybrid, coarsesweep
+# and aster_scale from PMIN processes (default 1): the points below run at the same time in a job of fewer nodes, which
+# ends where this one starts (e.g. a job of one node, and PMIN=256 in a job of 8; the build in a job before both).
 set -u
 cd "${PBS_O_WORKDIR:-.}" || exit 1
 SRC=$(pwd -P)
@@ -48,7 +50,7 @@ CUBE="-geo cube -mesh tetra"
 if [ "$QUICK" = 1 ]; then
 	MAX=4; BUILD_JOBS=${BUILD_JOBS:-1}; CTEST_ARGS=${CTEST_ARGS:--R MPI_np}
 	STRONG=("-k 0 -n 8" "-k 2 -n 4"); LARGE=("-k 0 -n 12"); WEAK_N0=6; THREADS_CASES=("-k 0 -n 12" "-k 2 -n 6")
-	WEAK_N0_K2=4; PREMESH_P=8; OMP_STRONG=(12 8 6); STRONG_NODES=(10 8 6); HYBRID_THREADS=2
+	WEAK_N0_K2=4; PREMESH_P=8; OMP_STRONG=(12 8 6); STRONG_NODES=(10 8 6); STRONG_NODES_FROM=(2 2 2); HYBRID_THREADS=2
 	export FHHOS4_NUMA_MIN_MB=0.05 # the placement report of the instrumented trees (Prof.h) on small arrays too
 else
 	MAX=${NCPUS:-32}; BUILD_JOBS=${BUILD_JOBS:-16}; CTEST_ARGS=${CTEST_ARGS:-}
@@ -56,13 +58,18 @@ else
 	STRONG=("-k 0 -n 32" "-k 2 -n 12"); LARGE=("-k 0 -n 64" "-k 2 -n 32"); WEAK_N0=16; THREADS_CASES=("${LARGE[@]}")
 	# The scaling curves: ~20k cells per process at n = 16 p^(1/3), ~10k at k=2 (12 p^(1/3): the program's assembly takes
 	# ~8 ms of CPU per cell there); the meshes premesh makes, up to 1024 processes; one problem of ~3.6M unknowns per
-	# degree on one process; one per degree over the nodes: 10M / 30M unknowns at k = 0 / 1 (5M cells), 12M at k=2.
-	WEAK_N0_K2=12; PREMESH_P=${PREMESH_P:-1024}; OMP_STRONG=(64 51 40); STRONG_NODES=(102 102 60); HYBRID_THREADS=8
+	# degree on one process; one per degree over the nodes: 10M / 30M unknowns at k = 0 / 1 (5M cells), 12M at k=2, from
+	# 32 processes (k=2: 64, its assembly).
+	WEAK_N0_K2=12; PREMESH_P=${PREMESH_P:-1024}; OMP_STRONG=(64 51 40); STRONG_NODES=(102 102 60); STRONG_NODES_FROM=(32 32 64)
+	HYBRID_THREADS=8
 fi
 WEAK_K=${WEAK_K:-1 0 2}  # the order of the curves (the walltime cuts the last)
 REPS=${REPS:-3}
 # The powers of 2 up to $1; the weak scaling's mesh for n0 = $1 on $2 processes (or threads): n = n0 p^(1/3), rounded.
 pow2() { local p; for ((p = 1; p <= $1; p *= 2)); do echo $p; done; }
+# The process counts of a scaling step: the powers of 2 from $1 to all the job's processes, from PMIN.
+PMIN=${PMIN:-1}
+points() { local p; for ((p = $1; p <= TOTAL; p *= 2)); do [ $p -lt $PMIN ] || echo $p; done; }
 n0_of() { [ "$1" = 2 ] && echo $WEAK_N0_K2 || echo $WEAK_N0; }
 nweak() { awk -v n0=$1 -v p=$2 'BEGIN { printf "%d", n0 * p^(1/3) + 0.5 }'; }
 REPS_ASTER=${REPS_ASTER:-2}  # the runs of each case of the steps aster_node and aster_nodes
@@ -159,7 +166,7 @@ step_strong() {
 step_weak() {
 	local k p n
 	for k in $WEAK_K; do
-		for p in $(pow2 $TOTAL); do
+		for p in $(points 1); do
 			n=$(nweak $(n0_of $k) $p)
 			scale weak/k${k}_p${p}_n$n "$([ $p -le $MAX ] && echo "$COMPACT")" "$p,1" $CUBE -k $k -n $n
 		done
@@ -328,22 +335,28 @@ ASTER_BUILD=$BUILD_TREE-aster
 # conda-forge's OpenMPI has no PBS support: started over ssh on the job's nodes (its PATH to the other nodes' processes),
 # the ranks on consecutive cores, node after node (PBS_NODEFILE: each node once per core of the job). Its session
 # directory (the shared memory's backing files) in /dev/shm: PBS's TMPDIR is on GPFS.
-ASTER_MPIEXEC="mpiexec --prefix $ASTER_ENV ${PBS_NODEFILE:+--hostfile $PBS_NODEFILE} --map-by core --bind-to core -x PATH --prtemca prte_tmpdir_base /dev/shm"
+ASTER_MPIEXEC_OPTIONS="--prefix $ASTER_ENV --map-by core --bind-to core -x PATH --prtemca prte_tmpdir_base /dev/shm"
+export FHHOS4_ASTER_HOSTS="${PBS_NODEFILE:+--hostfile $PBS_NODEFILE}"
+ASTER_MPIEXEC="mpiexec $FHHOS4_ASTER_HOSTS $ASTER_MPIEXEC_OPTIONS"
 # run_aster's working directories on the file system shared by the nodes (each process runs in it), its mpiexec over
-# the nodes of this job: written at each step, since a job's PBS_NODEFILE is gone in the next one (job 3239859).
+# the nodes of the job: the config holds $FHHOS4_ASTER_HOSTS, which the shell of each run expands (run_aster runs the
+# command by a shell) to its job's hostfile (a job's PBS_NODEFILE is gone in the next one, job 3239859; the jobs at the
+# same time share the config). Written once: rewritten only when it changes, never under another job's runs.
 aster_activate() {  # in the steps' subshells
 	[ -f "$ASTER_ENV/.unpacked" ] || { echo "$ASTER_ENV: not there (step aster_build)"; exit 1; }
 	set +u; source "$ASTER_ENV/bin/activate"; set -u; export OMP_NUM_THREADS=1
 	mkdir -p "$BASE/tmp"
-	python3 - "$ASTER_ENV/share/aster/config.json" "$BASE/tmp" "$ASTER_MPIEXEC -n {mpi_nbcpu} --tag-output {program}" << 'EOF' || exit 1
-import json, sys
+	python3 - "$ASTER_ENV/share/aster/config.json" "$BASE/tmp" "mpiexec \$FHHOS4_ASTER_HOSTS $ASTER_MPIEXEC_OPTIONS -n {mpi_nbcpu} --tag-output {program}" << 'EOF' || exit 1
+import json, os, sys
 path, tmp, mpiexec = sys.argv[1:]
 with open(path) as f:
     config = json.load(f)
-config.update(tmpdir=tmp, shared_tmpdir=tmp, mpiexec=mpiexec)
-with open(path, "w") as f:
-    json.dump(config, f, indent=4)
-print(json.dumps(config, indent=4))
+new = dict(config, tmpdir=tmp, shared_tmpdir=tmp, mpiexec=mpiexec)
+if new != config:
+    with open(path + ".new", "w") as f:
+        json.dump(new, f, indent=4)
+    os.replace(path + ".new", path)  # atomic: a run of another job reads the old file or the new one
+print(json.dumps(new, indent=4))
 EOF
 }
 # aster_run <step> <case> <refine> <solver> <processes> [VAR=value...]: one run; its parameters at the top of its
@@ -402,7 +415,7 @@ step_aster_probe() (
 	timeout 120 $ASTER_MPIEXEC -n $total bash -c 'echo $(hostname) $(grep Cpus_allowed_list /proc/self/status) $(df -h --output=fstype,avail /tmp /dev/shm | tail -n +2 | tr -s " \n" " ")' | sort | uniq -c
 	ompi_info | grep -E 'MCA (pml|btl|mtl|plm|ras)'; ucx_info -d 2>&1 | grep -E 'Transport|Device' | sort -u
 	timeout 120 $ASTER_MPIEXEC -n $total --mca pml_base_verbose 10 python3 -c 'from mpi4py import MPI' 2>&1 | grep -E 'select' | sed 's/^\[[^]]*\]//' | sort | uniq -c
-	aster_cases probe 1 "cube $( [ "$QUICK" = 1 ] && echo 3 || echo 4) $total"  # 16 cells per process
+	aster_cases probe 1 "cube $( [ "$QUICK" = 1 ] && echo 3 || echo 5) $total"  # 32 cells per process on 1024
 )
 # One node, fhhos4 only (HPDDM's measured in job 3237008): the weak scaling's first points (~40k unknowns per process:
 # 167k on 4, 1.3M on 32) and the strong scaling of 1.3M, without the symmetry test of that job. QUICK: also the cases
@@ -436,13 +449,14 @@ step_aster_nodes() (
 	aster_cases nodes $REPS_ASTER "sslp116 2 $total RESI_RELA=1e-9" "sslp116 2 $((total / 2)) RESI_RELA=1e-9"
 )
 
-# The scaling curves, k = 0, 1, 2 (the round of 2026-12-30): one node (premesh, omp), then all the nodes (net, weak,
-# aster_scale, strongnodes, hybrid, coarsesweep, tcp), the points of each curve in one job.
+# The scaling curves, k = 0, 1, 2 (the rounds since 2026-12-30): one node (premesh, omp), then all the nodes (net, weak,
+# strongnodes, crash, hybrid, coarsesweep, tcp; aster_scale). The points of a curve up to one node can run in a job of one
+# node, at the same time as the job of all the nodes (PMIN): the nodes are of one type (whole `par` nodes).
 # The meshes of the weak scalings (step weak up to PREMESH_P processes, step omp up to MAX threads) into the cache: GMSH
-# generates them on rank 0 alone (~10 min at 20M cells), here rather than in the job of many nodes. Each on 32 processes,
-# k=0, without solve (its partition into 32 parts is cached too).
+# generates them on rank 0 alone (~10 min at 20M cells), here rather than in the job of many nodes. Each on the processes
+# of the node (MAX), k=0, without solve (its partition into MAX parts is cached too).
 step_premesh() {
-	local n0 p n list="" np=$((MAX < 32 ? MAX : 32)) start status
+	local n0 p n list="" np=$MAX start status
 	for n0 in $WEAK_N0 $WEAK_N0_K2; do
 		for p in $(pow2 $PREMESH_P) $MAX; do list+=" $(nweak $n0 $p)"; done
 	done
@@ -502,23 +516,38 @@ step_net() {
 	done
 	return 1
 }
-# Strong scaling over the nodes: one mesh per degree (STRONG_NODES), from one node (MAX processes; k=2 from two: its
-# assembly) to all of them, one process per core.
+# Strong scaling over the nodes: one mesh per degree (STRONG_NODES), from STRONG_NODES_FROM processes (part of a node) to
+# all of them, one process per core.
 step_strongnodes() {
 	local k p list
 	for k in 0 1 2; do
 		list=""
-		for ((p = (k == 2 && QUICK != 1 ? 2 * MAX : MAX); p <= TOTAL; p *= 2)); do list+=" $p,1"; done
+		for p in $(points ${STRONG_NODES_FROM[$k]}); do list+=" $p,1"; done
 		[ -n "$list" ] && scale strongnodes/k${k}n${STRONG_NODES[$k]} "" "$list" $CUBE -k $k -n ${STRONG_NODES[$k]}
 	done
 }
-# MPI x OpenMP on the weak scaling's points of one node, 8 nodes and all of them: P / 8 processes of 8 threads (one per
-# CCD of 8 cores: 4 x 8 had the best solve on one node, job 3113388), the threads bound.
+# The crash of k=0 on 1024 processes in MUMPS's setup (job 3239859: signal 11 with MUMPS on 2 and on all the processes, not
+# on 1, 6, 29), on all the processes, the weak scaling's last mesh, with that job's parameters (the program's values: not
+# -uamg-library-defaults, whose coarse levels differ): MUMPS's messages (FHHOS4_MUMPS_ICNTL, "<i>=<value>,...": ICNTL(i) of
+# the trees that have it), and the backtrace of the crashing processes (the trees' signal handler) in the logs; then the
+# analysis sequential with AMD's ordering (ICNTL(28) = 1, ICNTL(7) = 0): whether the ordering crashes.
+step_crash() {
+	local n r
+	n=$(nweak $WEAK_N0 $TOTAL)
+	for r in 20000 0; do
+		FHHOS4_MUMPS_ICNTL="1=6,2=6,3=6,4=$([ $r = 0 ] && echo 2 || echo 3)" SOLVER="-s fcglibuamg" SCALE_REPS=1 \
+			scale crash/k0n${n}_R$r "" "$TOTAL,1" $CUBE -k 0 -n $n -coarse-solver-max-rows-per-proc $r
+	done
+	FHHOS4_MUMPS_ICNTL="1=6,2=6,3=6,4=3,28=1,7=0" SOLVER="-s fcglibuamg" SCALE_REPS=1 \
+		scale crash/k0n${n}_R20000_amd "" "$TOTAL,1" $CUBE -k 0 -n $n
+}
+# MPI x OpenMP on the weak scaling's points of one node to all of them: P / 8 processes of 8 threads (one per CCD of 8
+# cores: 4 x 8 had the best solve on one node, job 3113388), the threads bound.
 step_hybrid() (
 	local k p n th=$HYBRID_THREADS
 	export OMP_PLACES=cores OMP_PROC_BIND=close
 	for k in $WEAK_K; do
-		for p in $(printf '%s\n' $MAX $((8 * MAX)) $TOTAL | awk -v total=$TOTAL '$1 <= total && !seen[$1]++'); do
+		for p in $(points $MAX); do
 			n=$(nweak $(n0_of $k) $p)
 			if [ $p -le $MAX ]; then
 				scale hybrid/k${k}_p${p}_n$n "$COMPACT" "$((p / th)),$th" $CUBE -k $k -n $n
@@ -528,17 +557,18 @@ step_hybrid() (
 		done
 	done
 )
-# The coarse solve on all the processes (TOTAL), over the network of step net, the weak scaling's last mesh at k = 1, 0:
-# MUMPS on ceil(N_c / R) processes, R from one process (1e9) to all of them (0; the default 20000 is the run of step
-# weak), then the matrix gathered on the process 0 and factorized by Eigen (-reproducibility on-fixed-nthreads).
+# The coarse solve on the weak scaling's last three points (256 to 1024 processes on 8 nodes), k = 1, 0, 2, over the network
+# of step net: MUMPS on ceil(N_c / R) processes, R = 1000, 2500, 5000 (the default, 20000, is the run of step weak): a new
+# default of CoarseSolverMaxRowsPerProcess (R = 1000 against 20000 at 1024, k=1: setup x0.75, solve x0.67, job 3239859).
 step_coarsesweep() {
-	local k n r
-	n=$(nweak $WEAK_N0 $TOTAL)
-	for k in 1 0; do
-		for r in 1000000000 5000 1000 0; do
-			scale coarsesweep/k${k}n${n}_R$r "" "$TOTAL,1" $CUBE -k $k -n $n -coarse-solver-max-rows-per-proc $r
+	local k p n r
+	for k in 1 0 2; do
+		for p in $(points $((TOTAL / 4))); do
+			n=$(nweak $(n0_of $k) $p)
+			for r in 1000 2500 5000; do
+				scale coarsesweep/k${k}_p${p}_n${n}_R$r "" "$p,1" $CUBE -k $k -n $n -coarse-solver-max-rows-per-proc $r
+			done
 		done
-		scale coarsesweep/k${k}n${n}_gathered "" "$TOTAL,1" $CUBE -k $k -n $n -reproducibility on-fixed-nthreads
 	done
 }
 # The weak scaling's points of 8 nodes and all of them, k=1, over OFI's TCP (that of the rounds before), against the
@@ -569,12 +599,12 @@ step_aster_scale() (
 	fi
 	for case in "${cases[@]}"; do
 		read -r -a words <<< "$case"
-		[ ${words[1]} -le $TOTAL ] || continue
+		[ ${words[1]} -le $TOTAL ] && [ ${words[1]} -ge $PMIN ] || continue
 		ASTER_TIME_LIMIT=$((words[0] >= 7 ? 5400 : words[0] >= 6 ? 2400 : 1200)) aster_run scale cube ${words[0]} "$solvers" ${words[1]}
 	done
 	for case in "${k2[@]}"; do
 		read -r -a words <<< "$case"
-		[ ${words[1]} -le $TOTAL ] || continue
+		[ ${words[1]} -le $TOTAL ] && [ ${words[1]} -ge $PMIN ] || continue
 		ASTER_TIME_LIMIT=$((words[0] >= 6 ? 2400 : 1200)) aster_run scale cube ${words[0]} "$solvers" ${words[1]} FORMULATION=QUADRATIQUE
 	done
 )

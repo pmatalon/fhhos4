@@ -10,13 +10,22 @@
 set -eu
 
 # The round. TREES: the tarballs fhhos4-src-<tree>.tar.gz; the jobs run in the first, the others are its OTHERS.
-TREES=(v1.6.0-17-g3ac19224-groups)
+TREES=(v1.6.0-28-g140f0042-diag)
 round_jobs() {
-	# submit <nodes> <walltime> [VAR=value]...: a job of run.pbs with these variables (STEPS, CTEST_ARGS...).
-	# AFTER=$LAST submit ...: starts when the job submitted before it ends (it reuses that job's build).
-	# MEM=256gb submit ...: the memory per node (default 64gb). CPUS=96 submit ...: the cores per node (default 32; run.pbs
-	# uses them all, one process each on several nodes).
-	submit 4 01:30:00 STEPS="machine build mpi ctest coarse" CTEST_ARGS="-R MPI_np"
+	# submit <nodes> <walltime> [VAR=value]...: a job of run.pbs with these variables (STEPS, CTEST_ARGS, PMIN...).
+	# AFTER=$build submit ...: starts when the job $build ends (it reuses its build; LAST: the job submitted last).
+	# MEM=256gb submit ...: the memory per node (default 512gb). CPUS=...: the cores per node (default 128: whole `par`
+	# nodes, never a shape fitted to several node types; run.pbs uses them all, one process each on several nodes).
+	# The shape: the build alone in a short job, then all the measurements at the same time, each job after the build:
+	# the points of a scaling step up to one node in a job of one node, the others in a job of 8 with PMIN=256.
+	submit 1 00:30:00 STEPS="machine build aster_build"
+	build=$LAST
+	AFTER=$build submit 1 02:00:00 STEPS="machine mpi ctest memory omp" CTEST_ARGS="-R MPI_np"
+	AFTER=$build submit 1 02:00:00 STEPS="machine weak strongnodes hybrid"
+	AFTER=$build submit 1 02:00:00 STEPS="machine aster_scale"
+	AFTER=$build submit 8 02:00:00 PMIN=256 STEPS="machine net weak strongnodes crash hybrid"
+	AFTER=$build submit 8 02:00:00 STEPS="machine net coarsesweep"
+	AFTER=$build submit 8 02:30:00 PMIN=256 STEPS="machine aster_probe aster_scale"
 }
 
 cd "$(dirname "$(realpath "$0")")"
@@ -35,7 +44,7 @@ submit() {
 	[ "$nodes" -eq 1 ] || place=scatter:excl
 	local id
 	id=$(cd "$first" && env "$@" qsub ${names:+-v "$names"} \
-		-l select="$nodes":ncpus=${CPUS:-32}:mpiprocs=${CPUS:-32}:mem=${MEM:-64gb} \
+		-l select="$nodes":ncpus=${CPUS:-128}:mpiprocs=${CPUS:-128}:mem=${MEM:-512gb} \
 		-l place=$place \
 		-l walltime="$walltime" \
 		${EMAIL:+-m abe -M "$EMAIL"} \
