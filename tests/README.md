@@ -406,6 +406,8 @@ The suites below run the program on 12 cases, which vary the setup: Square-tri n
 
 - **`UAMGLibraryProgram.NotAPreconditionerOfTheConjugateGradient`** (1 case) — `-s cglibuamg` is refused (`fhhos4::Error`, its message): the library gives U-AMG with its own Krylov method only (with the K-cycle, it is a non-linear preconditioner).
 
+- **`UAMGLibraryProgram.LibraryDefaults`** (1 case, no run) — the parameters `-s fcglibuamg` gives the library (`LibraryParameters::FromProgramArguments()`): the program's values by default (double precision); with `-uamg-library-defaults`, every parameter of the method equal to a default `fhhos4::Solver`'s, but those of the options given (`-coarsening-prolong`: the reconstruction). With another solver than `*libuamg`, the option is refused.
+
 - **`UAMGNonsymmetricProgram/UAMGNonsymmetricProgramTest.SameAsSymmetric`** (12 cases: the cases) — U-AMG for a non-symmetric matrix (`-uamg-nonsym`: `A_FT = A_TF^T` given, all the blocks in full) on the symmetric matrix of the problem, in the program (`gcruamg`) and through the library (`gcrlibuamg`: `SetupNonSym()`, on the uncondensed system and with `-export lsys` on the condensed one). It coarsens the symmetric part of the matrix (the matrix itself) and computes the Galerkin products of the matrix, equal to the symmetric ones up to rounding: it must get the iteration count and the L2 error (to 1e-6 relative) of the symmetric U-AMG (`gcruamg`).
   CLI: `./bin/fhhos4 -geo {square|cube} -mesh {tri|tetra|cart} -n {16|8|6} -k {0|1|2|3} -s {gcruamg|gcrlibuamg} [-p-cs =0] [-uamg-nonsym] [-export lsys] [-e-ogb 3 -f-ogb 3] -smoothers bgs -no-cache`
 

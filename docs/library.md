@@ -124,7 +124,10 @@ condenses the system, sets the library up from the blocks and solves the condens
 (`SolverFactory::IsFullNeumann()`, also for `-s uamg`), the library projects b (the program does when it condenses);
 on several processes too (see `docs/uamg.md`). `tests/UAMGLibraryTest.cpp` compares it with
 `uamg|fcguamg|gcruamg`. `-uamg-nonsym` runs the non-symmetric path on the symmetric matrices; `-uamg-mixed` and
-`-uamg-bcsr` the mixed precision and the block CSR storage (off in the program: the papers).
+`-uamg-bcsr` the mixed precision and the block CSR storage (off in the program: the papers). The program passes its
+own value of every parameter (the papers', ADR-0008); `-uamg-library-defaults` passes only those whose options are
+given (`ProgramArguments::GivenOptions`, recorded by `main()`), the others keeping the library's defaults: the library
+as its users run it, what the measurements of `library/doc/performance.md` use.
 
 ## Integrating the library into a client code
 

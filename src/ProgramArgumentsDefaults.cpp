@@ -248,6 +248,9 @@ void ApplyProgramArgumentDefaults(ProgramArguments& args,
 		args.Solver.SolverCode = "gcr";
 	}
 
+	if (args.Solver.UAMGLibraryDefaults && args.Solver.SolverCode.compare("libuamg") != 0 && args.Solver.PreconditionerCode.compare("libuamg") != 0)
+		argument_error("-uamg-library-defaults requires -s libuamg, fcglibuamg or gcrlibuamg.");
+
 	// The K-cycle iterates with the method of the outer iteration (Notay): GCR under GCR, FCG otherwise
 	if (args.Solver.SolverCode.compare("gcr") == 0)
 		args.Solver.MG.KCycleKrylov = KrylovMethod::GCR;

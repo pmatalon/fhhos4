@@ -520,6 +520,11 @@ void print_usage() {
 	cout << "      faster passes over the matrices, at the cost of a copy of them. Always so in mixed precision (-uamg-mixed)." << endl;
 	cout << "      The Chebyshev and block Gauss-Seidel smoothers (not Jacobi, SOR). fhhos4::Solver::BlockCSRStorage." << endl;
 	cout << endl;
+	cout << "-uamg-library-defaults" << endl;
+	cout << "      -s libuamg, fcglibuamg, gcrlibuamg: the library's own defaults (fhhos4::Solver) for the parameters whose" << endl;
+	cout << "      options are not given, instead of the program's (those of the papers): to measure the library as its" << endl;
+	cout << "      users run it." << endl;
+	cout << endl;
 	cout << "-uamg-bfc" << endl;
 	cout << "      U-AMG in the program (-s uamg, fcguamg, gcruamg): the faces of the boundary of the domain in the system" << endl;
 	cout << "      (of a single cell: Neumann, Robin) collapsed into one coarse face per aggregate, as the interfaces between" << endl;
@@ -870,6 +875,7 @@ int Run(int argc, char* argv[])
 		OPT_UAMGNonsymmetric,
 		OPT_UAMGMixedPrecision,
 		OPT_UAMGBlockCSRStorage,
+		OPT_UAMGLibraryDefaults,
 		OPT_UAMGCollapseBoundaryFaces,
 		OPT_CoarseN,
 		OPT_ApproxL2ProjSubtriangulationMethod,
@@ -982,6 +988,7 @@ int Run(int argc, char* argv[])
 		 { "uamg-nonsym", no_argument, NULL, OPT_UAMGNonsymmetric },
 		 { "uamg-mixed", no_argument, NULL, OPT_UAMGMixedPrecision },
 		 { "uamg-bcsr", no_argument, NULL, OPT_UAMGBlockCSRStorage },
+		 { "uamg-library-defaults", no_argument, NULL, OPT_UAMGLibraryDefaults },
 		 { "uamg-bfc", no_argument, NULL, OPT_UAMGCollapseBoundaryFaces },
 		 { "coarse-n", required_argument, NULL, OPT_CoarseN },
 		 { "subtri-meth", required_argument, NULL, OPT_ApproxL2ProjSubtriangulationMethod },
@@ -1014,10 +1021,13 @@ int Run(int argc, char* argv[])
 	//            Get user arguments            //
 	//------------------------------------------//
 
-	int long_index = 0;
+	int long_index = -1;
 	int option = 0;
 	while ((option = getopt_long_only(argc, argv, "s:n:p:l:o:w:g:h", long_opts, &long_index)) != -1)
 	{
+		if (long_index >= 0) // set for the long options only
+			args.GivenOptions.insert(long_opts[long_index].name);
+		long_index = -1;
 		switch (option) 
 		{
 			//-----------------//
@@ -1651,6 +1661,9 @@ int Run(int argc, char* argv[])
 				break;
 			case OPT_UAMGMixedPrecision:
 				args.Solver.MG.UAMGMixedPrecision = true;
+				break;
+			case OPT_UAMGLibraryDefaults:
+				args.Solver.UAMGLibraryDefaults = true;
 				break;
 			case OPT_UAMGBlockCSRStorage:
 				args.Solver.MG.UAMGBlockCSRStorage = true;

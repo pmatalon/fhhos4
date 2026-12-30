@@ -29,6 +29,7 @@
 #include <omp.h>
 #endif
 #include "fhhos4"
+#include "Solver/LibraryParameters.h"
 #include "support/Kronecker.h"
 #include "support/RunHelper.h"
 
@@ -139,6 +140,55 @@ TEST(UAMGLibraryProgram, NotAPreconditionerOfTheConjugateGradient)
 	EXPECT_PRED_FORMAT2(::testing::IsSubstring, "libuamg can only be used alone or with -s fcg or gcr", ErrorMessage([&] { RunDiffusionHHO(args); }));
 }
 #endif
+
+// -uamg-library-defaults: the library's default of each parameter of the method, but of the options given; without
+// it, the program's values (the papers'). Refused with another solver than *libuamg.
+TEST(UAMGLibraryProgram, LibraryDefaults)
+{
+	ProgramArguments args;
+	args.Solver.SolverCode = "fcglibuamg";
+	ApplyProgramArgumentDefaults(args);
+	auto parameters = [&args]
+	{
+		fhhos4::Solver s;
+		LibraryParameters::FromProgramArguments(s, args);
+		return s;
+	};
+	const fhhos4::Solver defaults;
+	EXPECT_NE(parameters().MixedPrecision, defaults.MixedPrecision); // the program's value
+
+	args.Solver.UAMGLibraryDefaults = true;
+	fhhos4::Solver s = parameters();
+	EXPECT_EQ(s.Tolerance, defaults.Tolerance);
+	EXPECT_EQ(s.MaxIterations, defaults.MaxIterations);
+	EXPECT_EQ(s.Restart, defaults.Restart);
+	EXPECT_EQ(s.Cycle, defaults.Cycle);
+	EXPECT_EQ(s.PreSmoothingIterations, defaults.PreSmoothingIterations);
+	EXPECT_EQ(s.PostSmoothingIterations, defaults.PostSmoothingIterations);
+	EXPECT_EQ(s.PCoarsening, defaults.PCoarsening);
+	EXPECT_EQ(s.Prolongation, defaults.Prolongation);
+	EXPECT_EQ(s.PreSmoother, defaults.PreSmoother);
+	EXPECT_EQ(s.PostSmoother, defaults.PostSmoother);
+	EXPECT_EQ(s.KCycleMinimumOperatorReduction, defaults.KCycleMinimumOperatorReduction);
+	EXPECT_EQ(s.CoarseningFactor, defaults.CoarseningFactor);
+	EXPECT_EQ(s.CoarseMatrixMaxRows, defaults.CoarseMatrixMaxRows);
+#if FHHOS4_MPI
+	EXPECT_EQ(s.MinRowsPerProcess, defaults.MinRowsPerProcess);
+	EXPECT_EQ(s.CoarseSolverMaxRowsPerProcess, defaults.CoarseSolverMaxRowsPerProcess);
+#endif
+	EXPECT_EQ(s.CoarseSolver, defaults.CoarseSolver);
+	EXPECT_EQ(s.MixedPrecision, defaults.MixedPrecision);
+	EXPECT_EQ(s.BlockCSRStorage, defaults.BlockCSRStorage);
+	EXPECT_EQ(s.Reproducibility, defaults.Reproducibility);
+
+	args.GivenOptions = { "coarsening-prolong" }; // -coarsening-prolong 6, the program's default
+	s = parameters();
+	EXPECT_EQ(s.Prolongation, fhhos4::Prolongation::Reconstruction);
+	EXPECT_EQ(s.MixedPrecision, defaults.MixedPrecision);
+
+	args.Solver.SolverCode = "fcguamg";
+	EXPECT_PRED_FORMAT2(::testing::IsSubstring, "-uamg-library-defaults requires -s libuamg", ErrorMessage([&] { ApplyProgramArgumentDefaults(args); }));
+}
 
 std::vector<LibraryCase> LibraryCases()
 {

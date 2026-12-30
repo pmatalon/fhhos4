@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 #include "Utils/Types.h"
 using namespace std;
 
@@ -111,6 +112,7 @@ struct SolverArguments
 	int Restart = 0;
 	ReproducibilityMode Reproducibility = ReproducibilityMode::None; // -reproducibility
 	int CoarseSolverMaxRowsPerProcess = 20000; // -coarse-solver-max-rows-per-proc: MUMPS on several processes (MUMPSSolver::MaxRowsPerProcess)
+	bool UAMGLibraryDefaults = false; // -uamg-library-defaults: -s libuamg keeps the library's defaults (LibraryUAMG.cpp)
 
 	string BiHarmonicSolverCode = "fcg";
 	string BiHarmonicPreconditionerCode = "s";
@@ -184,4 +186,5 @@ struct ProgramArguments
 	SolverArguments Solver;
 	string OutputDirectory = "./out";
 	string CacheDirectory; // -cache-dir (empty: FileSystem::CacheDirectory())
+	set<string> GivenOptions; // the long options given on the command line, without the dash (main())
 };

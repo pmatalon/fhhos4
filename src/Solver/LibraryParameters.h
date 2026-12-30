@@ -7,7 +7,8 @@ using namespace std;
 
 // The parameters of the library fhhos4 (fhhos4::Solver) and their values in the program, in both directions: from the
 // library's to the program's in the library (library/Solver.cpp), the other way around in the program's -s libuamg
-// (Solver/LibraryUAMG.cpp). Only these two files include it: it includes the public header of the library.
+// (Solver/LibraryUAMG.cpp). Only these two files (and the tests) include it: it includes the public header of the
+// library.
 class LibraryParameters
 {
 private:
@@ -215,5 +216,56 @@ public:
 		if (!coarseSolver)
 			Utils::FatalError("The library fhhos4 has no coarse solver '" + coarseSolverCode + "' (-coarse-solver): ch, lu, mumpsch or mumpslu.");
 		return *coarseSolver;
+	}
+
+	// The parameters of the method (not the discretization, the Krylov method, the threads, the verbosity) from the
+	// program's arguments (-s libuamg): the program's value of each, or with -uamg-library-defaults, only of those whose
+	// option is given, the others keeping the library's defaults (a parameter added here takes its option's name, or the
+	// program's value would replace the library's default)
+	static void FromProgramArguments(fhhos4::Solver& s, const ProgramArguments& args)
+	{
+		auto fromProgram = [&](const char* option) { return !args.Solver.UAMGLibraryDefaults || args.GivenOptions.count(option) > 0; };
+		if (fromProgram("tol"))
+			s.Tolerance = args.Solver.Tolerance;
+		if (fromProgram("max-iter"))
+			s.MaxIterations = args.Solver.MaxIterations;
+		if (fromProgram("restart") && args.Solver.Restart > 0)
+			s.Restart = args.Solver.Restart;
+		const MultigridArguments& mg = args.Solver.MG;
+		if (fromProgram("cycle"))
+		{
+			s.Cycle = LibraryCycle(mg.Cycle);
+			s.PreSmoothingIterations = mg.PreSmoothingIterations;
+			s.PostSmoothingIterations = mg.PostSmoothingIterations;
+		}
+		if (fromProgram("p-cs"))
+			s.PCoarsening = LibraryPCoarsening(mg.P_CS);
+		if (fromProgram("coarsening-prolong"))
+			s.Prolongation = LibraryProlongation(mg.UAMGCoarseningProlong);
+		if (fromProgram("smoothers"))
+		{
+			s.PreSmoother = LibrarySmoother(mg.PreSmoother);
+			s.PostSmoother = LibrarySmoother(mg.PostSmoother);
+		}
+		if (fromProgram("kcycle-min-reduction"))
+			s.KCycleMinimumOperatorReduction = mg.KCycleMinimumOperatorReduction; // the program's default: 0 (the papers)
+		if (fromProgram("coarsening-factor"))
+			s.CoarseningFactor = mg.CoarseningFactor;
+		if (fromProgram("coarse-size"))
+			s.CoarseMatrixMaxRows = mg.MatrixMaxSizeForCoarsestLevel;
+#if FHHOS4_MPI
+		if (fromProgram("min-rows-per-proc"))
+			s.MinRowsPerProcess = mg.MinRowsPerProcess;
+		if (fromProgram("coarse-solver-max-rows-per-proc"))
+			s.CoarseSolverMaxRowsPerProcess = args.Solver.CoarseSolverMaxRowsPerProcess;
+#endif
+		if (fromProgram("coarse-solver"))
+			s.CoarseSolver = LibraryCoarseSolver(mg.CoarseSolverCode);
+		if (fromProgram("uamg-mixed"))
+			s.MixedPrecision = mg.UAMGMixedPrecision; // the program's default: double (the papers)
+		if (fromProgram("uamg-bcsr"))
+			s.BlockCSRStorage = mg.UAMGBlockCSRStorage;
+		if (fromProgram("reproducibility"))
+			s.Reproducibility = LibraryReproducibility(args.Solver.Reproducibility);
 	}
 };

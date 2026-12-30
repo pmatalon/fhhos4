@@ -11,10 +11,11 @@ private:
 	BorrowedSparseMatrix _condensedMatrix; // the library's: the matrix of the solver
 	MultigridArguments _mg;         // printed by Serialize(), with the codes of the program
 	optional<KrylovMethod> _krylov;
+	bool _libraryDefaults; // -uamg-library-defaults
 public:
 	// The parameters of the library that correspond to the arguments of the program
 	LibraryUAMGImpl(const ProgramArguments& args, int dim, int faceDegree, int cellDegree, optional<KrylovMethod> krylov, bool singularMatrix)
-		: _mg(args.Solver.MG), _krylov(krylov)
+		: _mg(args.Solver.MG), _krylov(krylov), _libraryDefaults(args.Solver.UAMGLibraryDefaults)
 	{
 		_solver.Dimension = dim;
 		_solver.FaceDegree = faceDegree;
@@ -25,29 +26,7 @@ public:
 			_solver.Krylov = fhhos4::Krylov::None;
 		else
 			_solver.Krylov = *krylov == KrylovMethod::GCR ? fhhos4::Krylov::GCR : fhhos4::Krylov::FCG;
-		_solver.Tolerance = args.Solver.Tolerance;
-		_solver.MaxIterations = args.Solver.MaxIterations;
-		if (args.Solver.Restart > 0)
-			_solver.Restart = args.Solver.Restart;
-		const MultigridArguments& mg = args.Solver.MG;
-		_solver.Cycle = LibraryParameters::LibraryCycle(mg.Cycle);
-		_solver.PCoarsening = LibraryParameters::LibraryPCoarsening(mg.P_CS);
-		_solver.Prolongation = LibraryParameters::LibraryProlongation(mg.UAMGCoarseningProlong);
-		_solver.PreSmoothingIterations = mg.PreSmoothingIterations;
-		_solver.PostSmoothingIterations = mg.PostSmoothingIterations;
-		_solver.PreSmoother = LibraryParameters::LibrarySmoother(mg.PreSmoother);
-		_solver.PostSmoother = LibraryParameters::LibrarySmoother(mg.PostSmoother);
-		_solver.KCycleMinimumOperatorReduction = mg.KCycleMinimumOperatorReduction; // the program's default: 0 (the papers)
-		_solver.CoarseningFactor = mg.CoarseningFactor;
-		_solver.CoarseMatrixMaxRows = mg.MatrixMaxSizeForCoarsestLevel;
-#if FHHOS4_MPI
-		_solver.MinRowsPerProcess = mg.MinRowsPerProcess;
-		_solver.CoarseSolverMaxRowsPerProcess = args.Solver.CoarseSolverMaxRowsPerProcess;
-#endif
-		_solver.CoarseSolver = LibraryParameters::LibraryCoarseSolver(mg.CoarseSolverCode);
-		_solver.MixedPrecision = mg.UAMGMixedPrecision; // the program's default: double (the papers)
-		_solver.BlockCSRStorage = mg.UAMGBlockCSRStorage;
-		_solver.Reproducibility = LibraryParameters::LibraryReproducibility(args.Solver.Reproducibility);
+		LibraryParameters::FromProgramArguments(_solver, args);
 		_solver.Threads = Parallelism::NThreads(); // the setting of the program for its solvers (-threads, SolverThreads)
 		_solver.Verbosity = args.Solver.PrintIterationResults ? 3 : 1;
 		// Comm not set: the system of the program on one process; SetupFromDistributedBlocks(): all of them
@@ -56,6 +35,11 @@ public:
 	void Serialize(ostream& os) const override
 	{
 		os << "U-AMG through the library fhhos4, Krylov method: " << (!_krylov ? "none" : *_krylov == KrylovMethod::GCR ? "gcr" : "fcg") << endl;
+		if (_libraryDefaults)
+		{
+			os << "\t" << "Parameters              : the library's defaults, but those of the options given (-uamg-library-defaults)";
+			return;
+		}
 		os << "\t" << "Cycle                   : " << (_mg.Cycle == CycleType::K ? "K" : _mg.Cycle == CycleType::W ? "W" : "V") << "(" << _mg.PreSmoothingIterations << "," << _mg.PostSmoothingIterations << ")" << endl;
 		os << "\t" << "Smoothers               : " << SmootherFactory::Code(_mg.PreSmoother) << ", " << SmootherFactory::Code(_mg.PostSmoother) << endl;
 		os << "\t" << "Coarsening prolongation : " << (unsigned)_mg.UAMGCoarseningProlong << endl;
