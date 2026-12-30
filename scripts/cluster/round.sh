@@ -14,7 +14,8 @@ TREES=(v1.6.0-17-g3ac19224-groups)
 round_jobs() {
 	# submit <nodes> <walltime> [VAR=value]...: a job of run.pbs with these variables (STEPS, CTEST_ARGS...).
 	# AFTER=$LAST submit ...: starts when the job submitted before it ends (it reuses that job's build).
-	# MEM=256gb submit ...: the memory per node (default 64gb).
+	# MEM=256gb submit ...: the memory per node (default 64gb). CPUS=96 submit ...: the cores per node (default 32; run.pbs
+	# uses them all, one process each on several nodes).
 	submit 4 01:30:00 STEPS="machine build mpi ctest coarse" CTEST_ARGS="-R MPI_np"
 }
 
@@ -34,7 +35,7 @@ submit() {
 	[ "$nodes" -eq 1 ] || place=scatter:excl
 	local id
 	id=$(cd "$first" && env "$@" qsub ${names:+-v "$names"} \
-		-l select="$nodes":ncpus=32:mpiprocs=32:mem=${MEM:-64gb} \
+		-l select="$nodes":ncpus=${CPUS:-32}:mpiprocs=${CPUS:-32}:mem=${MEM:-64gb} \
 		-l place=$place \
 		-l walltime="$walltime" \
 		${EMAIL:+-m abe -M "$EMAIL"} \

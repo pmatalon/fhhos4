@@ -3,7 +3,8 @@
 1. [The algorithm in a nutshell](#1-the-algorithm-in-a-nutshell)
 2. [Applicability](#2-applicability)
 3. [How to use](#3-how-to-use)
-4. [License](#license)
+4. [Performance](#4-performance)
+5. [License](#license)
 
 # 1. The algorithm in a nutshell
 
@@ -70,6 +71,11 @@ See also the dedicated pages:
 - [System and parameters' format](library/doc/system.md)
 - [Several processes (MPI)](library/doc/mpi.md)
 - [Parameters and options](library/doc/parameters.md)
+
+# 4. Performance
+
+Setup and solve times on up to 1024 processes (MPI) and on the threads of one node (OpenMP), HHO of degree 0 to 2 on
+tetrahedra: [Performance](library/doc/performance.md).
 
 # License
 

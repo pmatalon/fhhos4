@@ -2039,6 +2039,71 @@ the coarse solver. N_c: the coarsest level's rows (stopped by `MinRowsPerProcess
   active): on 2026-12-23 it listed only `self` and `tcp` (other `par` nodes). This round ran over OFI's TCP.
 - The job: 35 min of 1 h 30 (build 2.7 min, MPI tests 1.3 min, the step coarse 30 min: as estimated), 32.6 GB on 4 nodes.
 
+2026-12-30, the scaling curves of the library's documentation (`library/doc/performance.md`; PBS jobs 3239858 and
+3239859, `~/code/fhhos4-cluster/results/3239858-3239859`; figures `scripts/perf/plot_curves.py`): one tree
+`v1.6.0-24-g7ab9aae1-curves` (the commit and `-solver-threads`). Cube-tet, `-s fcglibuamg` with the program's values
+of double precision, the paper's prolongation (`-coarsening-prolong 6`) and `KCycleMinimumOperatorReduction` 0 (not the
+library's defaults: mixed precision, the harmonic extension and 2; `LibraryUAMG.cpp` passes every parameter), one
+process per core, best of 2, elapsed setup / solve (s), iterations. Job 1: one node `par` (be-par117, 96 of its 128
+cores), queue `smallq`, 1 h 48 of 4 h, 97 GB. Job 2: 32 nodes x 32 processes, queue `mediumq` (32 nodes: the first job
+there), 14 nodes `par` and 18 `seq` (be-seq004 to 026, a type not seen before, its processor not recorded:
+`machine.log` describes the first node; from 512 processes the runs use them), 3 h 03 of 6 h, 2.8 TB in all.
+- **The network**: UCX hung again in MUMPS's setup on 1024 processes (killed after 180 s; between two nodes its
+  `UCX_PROTO_INFO` chose `rc_mlx5` on `mlx5_0:1`); OFI's verbs worked: the whole job ran over InfiniBand, the first
+  time. The step `tcp` skipped itself on any OFI (fixed: only on OFI's TCP): no comparison with TCP.
+- **MPI weak scaling** (36k faces per process at k = 0, 1, n = 16 P^(1/3); 15.6k at k = 2, n = 12 P^(1/3)):
+
+  | k | 1 | 32 | 256 | 512 | 1024 |
+  |---|---|---|---|---|---|
+  | 0 | 0.097 / 0.071, 23 | 0.212 / 0.314, 25 | 0.721 / 0.687, 27 | 1.415 / 1.305, 27 | crashed (MUMPS) |
+  | 1 | 0.212 / 0.511, 26 | 0.412 / 1.460, 27 | 0.948 / 2.136, 29 | 1.615 / 3.190, 29 | 3.090 / 3.814, 30 |
+  | 2 | 0.205 / 0.632, 31 | 0.401 / 2.093, 33 | 0.830 / 2.553, 35 | 1.270 / 3.084, 35 | 2.795 / 4.971, 35 |
+
+  At 1024, k = 1: 6 levels, the coarsest of 31206 rows (stopped by `MinRowsPerProcess` = 50), MUMPS on 2 processes;
+  rank 0's setup: the factorization 1.65 s (46%), "Others" 0.72 (20%), the coarse operators 0.86 (level 1: 21%); the
+  solve: the coarse solve 2.09 s (55%), the smoothing 1.40. At 32 the coarse solve is 3% of the solve.
+- **MPI strong scaling** (32 to 1024 processes): k=1 n=102 (28.8M unknowns) 3.70 / 15.41, 1.92 / 7.69, 1.15 / 3.61,
+  0.95 / 2.15, 1.10 / 1.57, 2.37 / 1.04; k=0 n=102 1.85 / 3.17 to 2.26 / 0.57 (0.69-0.71 from 256 to 512); k=2 n=60 (64
+  to 1024) 0.85 / 4.41 to 2.18 / 1.42 (the solve flat from 512). The setup's minimum at 128-256: from 512 its coarsest
+  factorization, one MUMPS process on ~7-8k rows, takes 0.28 s on 256, 0.56 on 512, 1.09 on 1024 (the gather from all the
+  processes, not the size), and "Others" (no timer) 0.11 s on 128 to 0.69 on 1024.
+- **MPI x OpenMP** (P / 8 processes of 8 threads, `-ppn 4` on several nodes): on 1024 cores, k=1 1.02 / 2.24 (against
+  3.09 / 3.81 on 1024 x 1), k=2 0.81 / 2.90 (2.80 / 4.97), k=0 0.70 / 0.74: 8 levels, the coarsest factorization 0.10 s,
+  the coarse solve 0.23 s (10%). On 256 cores x0.52-0.70 (setup), x0.75-0.99 (solve); on one node 4 x 8 is 1-20% slower.
+- **The coarse solve at 1024** (n=161; `CoarseSolverMaxRowsPerProcess` R, the MUMPS processes):
+
+  | R (MUMPS processes) | k=1, 31206 rows | k=0, 28393 rows |
+  |---|---|---|
+  | 1e9 (1) | 3.675 / 5.412 | 3.403 / 2.892 |
+  | 20000, the default (2) | 3.090 / 3.814 | crashed (signal 11 in MUMPS's setup, both runs) |
+  | 5000 (7 / 6) | 2.718 / 2.575 | 2.457 / 1.179 |
+  | 1000 (32 / 29) | 2.325 / 2.549 | 2.479 / 1.028 |
+  | 0 (all) | MUMPS INFOG(1) = -9 after the 5 attempts | crashed (signal 11) |
+  | gathered on rank 0, Eigen | 20.17 / 8.242 | 16.645 / 4.674 |
+
+  Over InfiniBand at 1024 more MUMPS processes pay, unlike over TCP on 32-128 (2026-12-26): R = 1000 against the default
+  at k=1, the setup x0.75 and the solve x0.67. The default R (20000) is to revisit, and the crash of k=0 on 2 MUMPS
+  processes to find (Next ideas).
+- **OpenMP** (job 1, `OMP_PLACES=cores OMP_PROC_BIND=close`, the assembly on the 96 cores, the solver on t threads by
+  `-solver-threads`). Strong, t = 1 / 64 / 96: k=1 n=51 (3.7M) 9.18 / 31.65, 0.79 / 1.63 (11.6 and 19.4 times faster), 0.90 / 2.01;
+  k=0 n=64 (2.4M) 9.22 / 10.31, 0.78 / 0.83, 0.90 / 1.12; k=2 n=40 (3.7M) 8.88 / 34.78, 0.75 / 2.30, 0.82 / 2.40: 96
+  threads slower than 64. Weak (~113k unknowns per thread at k=1), t = 1 / 32 / 64: k=1 0.217 / 0.511, 0.912 / 2.166,
+  2.165 / 3.384; on the same 32 cores, 32 MPI processes 0.412 / 1.460 (OpenMP's setup x2.2, solve x1.5). The assembly
+  on t threads against on all 96 (`assembly_on_t`: where the blocks' pages are written first): k=0 n=64 t=1 9.11 / 10.26
+  against 9.22 / 10.31, t=8 1.76 / 2.22 against 1.80 / 2.25; k=1 n=51 t=8 1.86 / 5.64 against 1.71 / 5.86: within 5%,
+  `-solver-threads` keeps the curves valid. On 96 threads, n=73 (1.8M cells) threw `std::length_error` in the setup at
+  k=0 and crashed at k=1: `Parallelism::Chunk()` and `BuildByRows()` computed `n * c` in 32 bits (3.6M rows on 768
+  chunks), fixed 2026-12-30.
+- **Meshes**: GMSH on rank 0, n=161 (18.7M cells) and its 32 parts 17 min (job 1); the partitions into P parts in job
+  2, paid by the first run of each mesh: n=128 into 512 ~6 min, n=161 into 1024 ~19 min, n=121 into 1024 ~10 min (the
+  cache now holds them: 33 GB).
+- **code_aster** (`aster_scale`): every run failed at once: `aster_build` (job 1) wrote job 1's `PBS_NODEFILE` into
+  code_aster's `mpiexec`, gone in job 2 (fixed: written at each step). No elasticity curves this round.
+- The walltime: job 1 1 h 48 (estimated 1 h 45: `premesh` 44 min, `omp` 54 min), job 2 3 h 03 (estimated 3 h 25 with
+  `aster_scale`, which took 3 s): `net` 3 min, `weak` 1 h 25 (with the partitions into 512 and 1024 parts),
+  `strongnodes` 42 min, `hybrid` 21 min, `coarsesweep` 32 min: the steps other than `aster_scale` took longer than
+  estimated.
+
 **The reproducibility modes** (2026-11-26, ADR-0024): the cost of `-reproducibility on-any-nthreads` against `none`
 (the default), within the memory caps, plugged in, best of 2, elapsed setup / solve (s). Ratios are times with / times
 without (x0.5: twice faster). Scripts and logs: `build/bench_repro/` (`run.sh`), `build-mpi/bench_repro_mpi/`.
@@ -2516,12 +2581,31 @@ fewer bytes read, not more parallelism.
   fhhos4's iterations x5.8 from ν = 0.3 to 0.4999 and x6-x8 with the plastic zones (2190 per solve at the end). The
   rigid body modes miss the near null space (the locally divergence-free fields); the usual remedy in AMG: smoothers
   on patches (all the faces around a cell or a vertex solved together). To study before a cluster round on it.
-- **The next cluster round** — after the round of 2026-12-23 ("Distributed memory (MPI)"), on one node, the trees
+- **The coarse levels on many processes** (2026-12-30 in "Distributed memory (MPI)") — at 1024 processes the
+  coarsening stops at `MinRowsPerProcess` (the aggregates stay within each process): 31k rows at k=1, whose
+  factorization and solves take half of the setup and of the solve. 128 processes x 8 threads on the same cores reach
+  8 levels: the setup x0.33, the solve x0.59. The usual remedy: the coarse levels moved to fewer processes, the
+  coarsening going on there (PETSc GAMG's `-pc_gamg_process_eq_limit`, MueLu's repartitioning, PCTELESCOPE). Expected:
+  pure MPI at 1024 near the hybrid's times. Cheaper first: `CoarseSolverMaxRowsPerProcess` = 1000 gave x0.75 / x0.67 at
+  1024 over InfiniBand (a new default to measure at 256-1024).
+- **The next cluster round** (after 2026-12-30): (1) elasticity, `aster_scale` again (fixed): the curves of the
+  performance page, fhhos4 against HPDDM up to 1024; (2) the page's curves with the library's own defaults (mixed
+  precision, the harmonic extension, `KCycleMinimumOperatorReduction` 2): `run.pbs` now runs `-uamg-library-defaults`
+  (2026-12-30), so its times are not comparable with the earlier rounds' (the program's values); (3) the crash of k=0 on 1024 processes in MUMPS's setup, on 2 and on all MUMPS processes
+  (not on 1, 6, 29): a backtrace (the core of a crashing rank) and MUMPS's messages (ICNTL(4)); (4) R =
+  `CoarseSolverMaxRowsPerProcess` 1000, 2500, 5000, 20000 at 256, 512, 1024, k = 0, 1, 2, over InfiniBand: a new default;
+  (5) the setup's "Others" at 1024 (0.7 s, no timer): the timers of `instrument.py`; (6) OpenMP on a whole node: one
+  `par` node, `CPUS=128`, threads 1 to 128 in powers of 2 (the user: whole nodes, no shape fitted to several node types;
+  waiting in the queue is fine), n=73 included (the overflow's fix); (7) the nodes' types (`net.log` now lists each node's
+  processor): the 512-1024 points of this round ran partly on `seq` nodes; (8) MPI on whole nodes, 128 processes per
+  node, 1 to 1024 processes on 1 to 8 nodes (the user, 2026-12-30: enough to show the problems), instead of 32 per
+  node on cores 0-31: what assumes 32 per node to adapt (`plot_curves.py`'s "1 node" line and labels, `premesh`, the
+  code_aster cases).
+- **The NUMA follow-ups** — after the round of 2026-12-23 ("Distributed memory (MPI)"), on one node, the trees
   numafix and its next version: the pre-smoother's block inverses written first by the static split; the work vectors
   in fresh memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`, an environment variable: no code); Lanczos
   with `MultiplyInto()` and `scripts/perf`'s micro-benchmark of Eigen's product on 32 threads; `perf stat` with the
-  events' names fixed, for the k=0 gap that the interleave leaves (1.53 times on 1 x 32). On several nodes, UCX
-  on InfiniBand: `ucx_info -d` listed `rc_mlx5`, `dc_mlx5` on 2026-12-26 (`self` and `tcp` only on 2026-12-23).
+  events' names fixed, for the k=0 gap that the interleave leaves (1.53 times on 1 x 32).
 - **The condensation, 1.7x on 8 threads** (0.14 / 0.08 s at n=48) — to profile: its sequential part is not known (its
   loops are parallel; the per-cell heap allocations of Eigen's dense blocks, `_W`'s outer index zero-filled by Eigen?).
 - **`BuildByRows()`'s chunks** (the products, the chaining of P, 3.0x on 8 threads): each chunk's vectors grow by

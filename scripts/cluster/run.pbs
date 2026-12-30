@@ -8,7 +8,8 @@
 # library: strong and weak scaling, the threads bound to their cores, the cores on one socket or two, -march=native, the
 # node's memory bandwidth, threads against processes on the large cases, the NUMA placement; on several nodes
 # (select=<nodes>:..., place=scatter), MPI across them, over UCX and over TCP; code_aster's HHO elasticity with fhhos4
-# against HPDDM (the steps aster_*, not in the default STEPS: their section below). Writes the logs in
+# against HPDDM (the steps aster_*, not in the default STEPS: their section below); the scaling curves of k = 0, 1, 2
+# (the steps premesh, omp, net, weak, strongnodes, hybrid, coarsesweep, tcp, aster_scale: their section below). Writes the logs in
 # <base>/results/<name>-<job>/ (a few MB; scripts/cluster/collect.sh archives them to bring back). Deletes nothing: the
 # env, the builds and the meshes stay in <base> for the next jobs (each step reuses what is there).
 #
@@ -21,7 +22,8 @@
 # there too: each step runs on this tree, then on each of them, in the same job (the same node: versions compared on
 # equal terms; their results in results/<other>-<job>). QUICK=1: small cases on at most 4 cores (a test without PBS:
 # QUICK=1 bash scripts/cluster/run.pbs). On one node, mpiexec launches by fork; on several, as MPICH finds (PBS_NODEFILE).
-# REPS: the runs of each configuration of the steps threads and numa (default 3; the others: 2).
+# REPS: the runs of each configuration of the steps threads and numa (default 3; the others: 2). The cores used per node:
+# the job's ncpus (NCPUS, set by PBS; 32 without it).
 set -u
 cd "${PBS_O_WORKDIR:-.}" || exit 1
 SRC=$(pwd -P)
@@ -40,18 +42,29 @@ NODES=$(sort -u "${PBS_NODEFILE:-/dev/null}" | wc -l)
 [ "$NODES" -gt 1 ] || export HYDRA_LAUNCHER=fork
 
 QUICK=${QUICK:-0}
-SOLVER="-s fcglibuamg"
+# The library as its users run it: its defaults, not the program's (the papers'), but the options given
+SOLVER="-s fcglibuamg -uamg-library-defaults"
 CUBE="-geo cube -mesh tetra"
 if [ "$QUICK" = 1 ]; then
 	MAX=4; BUILD_JOBS=${BUILD_JOBS:-1}; CTEST_ARGS=${CTEST_ARGS:--R MPI_np}
 	STRONG=("-k 0 -n 8" "-k 2 -n 4"); LARGE=("-k 0 -n 12"); WEAK_N0=6; THREADS_CASES=("-k 0 -n 12" "-k 2 -n 6")
+	WEAK_N0_K2=4; PREMESH_P=8; OMP_STRONG=(12 8 6); STRONG_NODES=(10 8 6); HYBRID_THREADS=2
 	export FHHOS4_NUMA_MIN_MB=0.05 # the placement report of the instrumented trees (Prof.h) on small arrays too
 else
-	MAX=32; BUILD_JOBS=${BUILD_JOBS:-16}; CTEST_ARGS=${CTEST_ARGS:-}
+	MAX=${NCPUS:-32}; BUILD_JOBS=${BUILD_JOBS:-16}; CTEST_ARGS=${CTEST_ARGS:-}
 	# The laptop's (PERFORMANCE.md, "Distributed memory"), then 2-3M unknowns: 60-80k per core on 32.
 	STRONG=("-k 0 -n 32" "-k 2 -n 12"); LARGE=("-k 0 -n 64" "-k 2 -n 32"); WEAK_N0=16; THREADS_CASES=("${LARGE[@]}")
+	# The scaling curves: ~20k cells per process at n = 16 p^(1/3), ~10k at k=2 (12 p^(1/3): the program's assembly takes
+	# ~8 ms of CPU per cell there); the meshes premesh makes, up to 1024 processes; one problem of ~3.6M unknowns per
+	# degree on one process; one per degree over the nodes: 10M / 30M unknowns at k = 0 / 1 (5M cells), 12M at k=2.
+	WEAK_N0_K2=12; PREMESH_P=${PREMESH_P:-1024}; OMP_STRONG=(64 51 40); STRONG_NODES=(102 102 60); HYBRID_THREADS=8
 fi
+WEAK_K=${WEAK_K:-1 0 2}  # the order of the curves (the walltime cuts the last)
 REPS=${REPS:-3}
+# The powers of 2 up to $1; the weak scaling's mesh for n0 = $1 on $2 processes (or threads): n = n0 p^(1/3), rounded.
+pow2() { local p; for ((p = 1; p <= $1; p *= 2)); do echo $p; done; }
+n0_of() { [ "$1" = 2 ] && echo $WEAK_N0_K2 || echo $WEAK_N0; }
+nweak() { awk -v n0=$1 -v p=$2 'BEGIN { printf "%d", n0 * p^(1/3) + 0.5 }'; }
 REPS_ASTER=${REPS_ASTER:-2}  # the runs of each case of the steps aster_node and aster_nodes
 
 # The first CPU of each physical core of the job (its affinity), as "<NUMA node> <CPU>", by node then CPU.
@@ -76,6 +89,7 @@ spread() {
 CORE_LINES=$(cores)
 NCORES=$(echo "$CORE_LINES" | wc -l)
 while [ $MAX -gt $NCORES ]; do MAX=$((MAX / 2)); done
+TOTAL=$(((NODES > 0 ? NODES : 1) * MAX)) # the processes on all the job's nodes, one per core
 COMPACT=$(echo "$CORE_LINES" | head -$MAX | cut -d' ' -f2 | xargs)
 SPREAD=$(echo "$CORE_LINES" | spread $((MAX / 2)) | xargs)
 NUMA_NODES=$(echo "$CORE_LINES" | head -$MAX | cut -d' ' -f1 | sort -un | paste -sd,) # those of the cores used
@@ -123,9 +137,10 @@ step_build() {
 	cmake -S "$SRC" -B "$BUILD_TREE" -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_PROGRAM=ON -DENABLE_MPI=ON \
 		-DENABLE_TESTS=ON -DMAX_COMPILE_JOBS=$BUILD_JOBS && cmake --build "$BUILD_TREE" && "$BUILD_TREE/bin/fhhos4" -h | grep "^Version:"
 }
-# An MPI run on all the cores; if it fails, MPICH's OFI over TCP (MPICH uses shared memory within the node anyway).
+# An MPI run on all the cores (n=16: 23k cells, enough for 96 processes); if it fails, MPICH's OFI over TCP (MPICH uses
+# shared memory within the node anyway).
 step_mpi() {
-	local args="$CUBE -k 0 -n 8 $SOLVER" bind
+	local args="$CUBE -k 0 -n 16 $SOLVER" bind
 	bind=user:$(echo $COMPACT | tr ' ' ,)
 	echo "== the bindings of -bind-to $bind"
 	mpiexec -n $MAX -bind-to $bind bash -c 'echo rank $PMI_RANK: $(grep Cpus_allowed_list /proc/self/status)'
@@ -139,12 +154,15 @@ step_strong() {
 	local case
 	for case in "${STRONG[@]}"; do scale strong/$(tag $case) "$COMPACT" "$(configs $MAX)" $CUBE $case; done
 }
-# Cube-tet k=1 with about the same cells per process (n ~ P^(1/3)), one thread each.
+# Cube-tet, k in WEAK_K, with about the same cells per process (n = n0 P^(1/3), n0 by degree), one process per core from 1
+# to all the job's (TOTAL: one node, then 2 to all the nodes, filled in order), one thread each.
 step_weak() {
-	local p n
-	for ((p = 1; p <= MAX; p *= 2)); do
-		n=$(awk -v n0=$WEAK_N0 -v p=$p 'BEGIN { printf "%d", n0 * p^(1/3) + 0.5 }')
-		scale weak/p${p}_n$n "$COMPACT" "$p,1" $CUBE -k 1 -n $n
+	local k p n
+	for k in $WEAK_K; do
+		for p in $(pow2 $TOTAL); do
+			n=$(nweak $(n0_of $k) $p)
+			scale weak/k${k}_p${p}_n$n "$([ $p -le $MAX ] && echo "$COMPACT")" "$p,1" $CUBE -k $k -n $n
+		done
 	done
 }
 # Not on 1-2 cores: the program's assembly alone exceeds the timeout there (k=2 n=32 on 1 x 1, job 3108878).
@@ -311,16 +329,31 @@ ASTER_BUILD=$BUILD_TREE-aster
 # the ranks on consecutive cores, node after node (PBS_NODEFILE: each node once per core of the job). Its session
 # directory (the shared memory's backing files) in /dev/shm: PBS's TMPDIR is on GPFS.
 ASTER_MPIEXEC="mpiexec --prefix $ASTER_ENV ${PBS_NODEFILE:+--hostfile $PBS_NODEFILE} --map-by core --bind-to core -x PATH --prtemca prte_tmpdir_base /dev/shm"
+# run_aster's working directories on the file system shared by the nodes (each process runs in it), its mpiexec over
+# the nodes of this job: written at each step, since a job's PBS_NODEFILE is gone in the next one (job 3239859).
 aster_activate() {  # in the steps' subshells
 	[ -f "$ASTER_ENV/.unpacked" ] || { echo "$ASTER_ENV: not there (step aster_build)"; exit 1; }
 	set +u; source "$ASTER_ENV/bin/activate"; set -u; export OMP_NUM_THREADS=1
+	mkdir -p "$BASE/tmp"
+	python3 - "$ASTER_ENV/share/aster/config.json" "$BASE/tmp" "$ASTER_MPIEXEC -n {mpi_nbcpu} --tag-output {program}" << 'EOF' || exit 1
+import json, sys
+path, tmp, mpiexec = sys.argv[1:]
+with open(path) as f:
+    config = json.load(f)
+config.update(tmpdir=tmp, shared_tmpdir=tmp, mpiexec=mpiexec)
+with open(path, "w") as f:
+    json.dump(config, f, indent=4)
+print(json.dumps(config, indent=4))
+EOF
 }
 # aster_run <step> <case> <refine> <solver> <processes> [VAR=value...]: one run; its parameters at the top of its
-# command file, which every process reads (OpenMPI doesn't forward the environment to the other nodes).
+# command file, which every process reads (OpenMPI doesn't forward the environment to the other nodes). <solver>: one,
+# or several separated by spaces, solved in turn on the same mesh. ASTER_TIME_LIMIT: code_aster's CPU time per process
+# (s, default 1200), the run killed 300 s after.
 aster_run() {
-	local dir=$OUT/aster/$1 case=$2 refine=$3 solver=$4 procs=$5 name variable
+	local dir=$OUT/aster/$1 case=$2 refine=$3 solver=$4 procs=$5 name variable limit=${ASTER_TIME_LIMIT:-1200} status
 	shift 5
-	name=$case$refine-$solver-p$procs${*:+$(printf -- '-%s' "$@")}
+	name=$case$refine-${solver// /+}-p$procs${*:+$(printf -- '-%s' "$@")}
 	mkdir -p "$dir"
 	{
 		echo "import os, sys"
@@ -331,10 +364,11 @@ aster_run() {
 		echo "sys.path[:0] = ['$ASTER_BUILD/python', '$ASTER_DIR']"
 		cat "$ASTER_DIR/bench.comm"
 	} > "$dir/$name.comm"
-	printf 'P time_limit 1200\nP memory_limit 8000\nP ncpus 1\nP mpi_nbcpu %s\nP mpi_nbnoeud %s\nF comm %s D 1\n' \
-		$procs $(((procs + MAX - 1) / MAX)) "$dir/$name.comm" > "$dir/$name.export"
-	(cd "$dir" && timeout 1500 run_aster "$name.export" > "$name.log" 2>&1)  # one slow run: not the job's walltime
-	echo "$(date +%T) $name: exit $?, $(grep -a -h -o 'STAT_NON_LINE [0-9.]* s' "$dir/$name.log")"
+	printf 'P time_limit %s\nP memory_limit 8000\nP ncpus 1\nP mpi_nbcpu %s\nP mpi_nbnoeud %s\nF comm %s D 1\n' \
+		$limit $procs $(((procs + MAX - 1) / MAX)) "$dir/$name.comm" > "$dir/$name.export"
+	(cd "$dir" && timeout $((limit + 300)) run_aster "$name.export" > "$name.log" 2>&1)  # one slow run: not the job's walltime
+	status=$?
+	echo "$(date +%T) $name: exit $status, $(grep -a -h -o 'STAT_NON_LINE [0-9.]* s' "$dir/$name.log" | xargs)"
 }
 # aster_cases <step> <repetitions> "<case> <refine> <processes> [VAR=value...]"...: the solvers (SOLVERS, default fhhos4
 # and HPDDM) interleaved on each case.
@@ -350,23 +384,11 @@ aster_cases() {
 		done
 	done
 }
-# The env unpacked; run_aster's working directories on the file system shared by the nodes (each process runs in it),
-# its mpiexec over the nodes of this job; fhhos4's library with the PETSc preconditioner and its Python module.
+# The env unpacked and configured (aster_activate); fhhos4's library with the PETSc preconditioner and its Python module.
 step_aster_build() (
 	[ -d "$ASTER_DIR" ] || { echo "skipped: no scripts/cluster/aster in this tree"; exit 0; }
 	unpack "$BASE/aster-env-$(cat "$ASTER_DIR/env-hash").tar.gz" "$ASTER_ENV" || exit 1
 	aster_activate
-	mkdir -p "$BASE/tmp"
-	python3 - "$ASTER_ENV/share/aster/config.json" "$BASE/tmp" "$ASTER_MPIEXEC -n {mpi_nbcpu} --tag-output {program}" << 'EOF' || exit 1
-import json, sys
-path, tmp, mpiexec = sys.argv[1:]
-with open(path) as f:
-    config = json.load(f)
-config.update(tmpdir=tmp, shared_tmpdir=tmp, mpiexec=mpiexec)
-with open(path, "w") as f:
-    json.dump(config, f, indent=4)
-print(json.dumps(config, indent=4))
-EOF
 	cmake -S "$SRC" -B "$ASTER_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_MPI=ON -DENABLE_PETSC_PC=ON \
 		-DENABLE_PYTHON=ON -DMAX_COMPILE_JOBS=$BUILD_JOBS && cmake --build "$ASTER_BUILD" || exit 1
 	run_aster --version; grep -E 'PETSC_HAVE_(HPDDM|MUMPS)' "$ASTER_ENV/include/petscconf.h"; ls "$ASTER_ENV"/lib/libhpddm_petsc*
@@ -412,6 +434,149 @@ step_aster_nodes() (
 	aster_cases nodes $REPS_ASTER "cube 5 $total" "cube 5 $((total / 2))" "cube 5 $((total / 4))"
 	aster_cases nodes $REPS_ASTER "beam 3 $total" "beam 3 $((total / 2))" "beam 3 $((total / 4))" "beam 3 $((total / 8))"
 	aster_cases nodes $REPS_ASTER "sslp116 2 $total RESI_RELA=1e-9" "sslp116 2 $((total / 2)) RESI_RELA=1e-9"
+)
+
+# The scaling curves, k = 0, 1, 2 (the round of 2026-12-30): one node (premesh, omp), then all the nodes (net, weak,
+# aster_scale, strongnodes, hybrid, coarsesweep, tcp), the points of each curve in one job.
+# The meshes of the weak scalings (step weak up to PREMESH_P processes, step omp up to MAX threads) into the cache: GMSH
+# generates them on rank 0 alone (~10 min at 20M cells), here rather than in the job of many nodes. Each on 32 processes,
+# k=0, without solve (its partition into 32 parts is cached too).
+step_premesh() {
+	local n0 p n list="" np=$((MAX < 32 ? MAX : 32)) start status
+	for n0 in $WEAK_N0 $WEAK_N0_K2; do
+		for p in $(pow2 $PREMESH_P) $MAX; do list+=" $(nweak $n0 $p)"; done
+	done
+	for n in $(echo $list | tr ' ' '\n' | sort -n -u); do
+		start=$SECONDS
+		(cd "$BUILD_TREE" && OMP_NUM_THREADS=1 mpiexec -n $np -bind-to core ./bin/fhhos4 $CUBE -k 0 -n $n $SOLVER -not-solve \
+			-not-compute-errors) > "$OUT/premesh_n$n.log" 2>&1
+		status=$?
+		echo "$(date +%T) n=$n: exit $status, $((SECONDS - start)) s, $(grep -h -m1 -o 'Part of the mesh.*cells,' "$OUT/premesh_n$n.log")"
+	done
+}
+# OpenMP alone, one process, the threads bound to their cores, k = 0, 1, 2: the strong scaling (OMP_STRONG: ~3.6M unknowns
+# per degree) and the weak one (the meshes of step weak, n = n0 t^(1/3)), on 1 to MAX threads. The solver on t threads
+# (-solver-threads), the rest of the program on all of them (its assembly: ~8 ms of CPU per cell at k=2). Then the
+# assembly on t threads too, at t = 1 and 8: what the solver's setup loses reading blocks that all the cores wrote first
+# (their pages on all the NUMA nodes).
+step_omp() (
+	local k n t threads
+	threads="$(pow2 $MAX | xargs) $(pow2 $MAX | grep -q -x $MAX || echo $MAX)"
+	export OMP_PLACES=cores OMP_PROC_BIND=close
+	for k in 0 1 2; do
+		for t in $threads; do
+			scale omp/strong_k${k}n${OMP_STRONG[$k]}_t$t "$COMPACT" "1,$MAX" $CUBE -k $k -n ${OMP_STRONG[$k]} -solver-threads $t
+		done
+	done
+	for k in 0 1 2; do
+		for t in $threads; do
+			n=$(nweak $(n0_of $k) $t)
+			scale omp/weak_k${k}_t${t}_n$n "$COMPACT" "1,$MAX" $CUBE -k $k -n $n -solver-threads $t
+		done
+	done
+	scale omp/assembly_on_t/k0n${OMP_STRONG[0]} "$COMPACT" "1,1 1,8" $CUBE -k 0 -n ${OMP_STRONG[0]}
+	scale omp/assembly_on_t/k1n${OMP_STRONG[1]} "$COMPACT" "1,8" $CUBE -k 1 -n ${OMP_STRONG[1]}
+)
+# Several nodes: the network MPICH uses. UCX first (MPICH's default netmod; InfiniBand if UCX finds its transports: never
+# measured, the rounds before ran over OFI's TCP), then OFI's verbs, then OFI's TCP: the first whose probe runs (the
+# small case on all the processes) is kept for the next steps ($OUT/mpi.env). Before, what UCX picks between two nodes.
+step_net() {
+	[ "$NODES" -gt 1 ] || { echo "skipped: one node"; return 0; }
+	local netmod
+	echo "== nodes"; sort "$PBS_NODEFILE" | uniq -c
+	# The processors of each node (machine.log describes the first one; job 3239859 got two types of nodes)
+	echo "== processors"
+	timeout 60 mpiexec -n "$NODES" -ppn 1 bash -c 'echo "$(hostname -s): $(lscpu | grep "^Model name" | cut -d: -f2 | xargs), $(nproc) CPUs, $(grep MemTotal /proc/meminfo | xargs)"' | sort
+	echo "== network"; ip -br addr; ls /sys/class/infiniband 2>/dev/null; ibv_devinfo 2>&1 | head -30
+	fi_info -l 2>&1 | head -30; ucx_info -v; ucx_info -d 2>&1 | grep -E 'Transport|Device' | sort -u
+	echo "== UCX between two nodes (UCX_PROTO_INFO)"
+	(cd "$BUILD_TREE" && MPIR_CVAR_CH4_NETMOD=ucx UCX_PROTO_INFO=y OMP_NUM_THREADS=1 timeout 120 mpiexec -n 2 -ppn 1 ./bin/fhhos4 $CUBE -k 0 -n 4 $SOLVER 2>&1 | grep -v '^\s*[0-9]' | head -150)
+	for netmod in "ucx" "ofi FI_PROVIDER=verbs" "ofi FI_PROVIDER=tcp"; do
+		echo "== probe: MPIR_CVAR_CH4_NETMOD=$netmod, $TOTAL processes"
+		if (cd "$BUILD_TREE" && env MPIR_CVAR_CH4_NETMOD=$netmod MPIR_CVAR_DEBUG_SUMMARY=1 OMP_NUM_THREADS=1 timeout 180 \
+			mpiexec -n $TOTAL -bind-to core ./bin/fhhos4 $CUBE -k 0 -n 16 $SOLVER); then
+			echo "export MPIR_CVAR_CH4_NETMOD=$netmod" > "$OUT/mpi.env"
+			echo "== kept: MPIR_CVAR_CH4_NETMOD=$netmod"
+			return 0
+		fi
+	done
+	return 1
+}
+# Strong scaling over the nodes: one mesh per degree (STRONG_NODES), from one node (MAX processes; k=2 from two: its
+# assembly) to all of them, one process per core.
+step_strongnodes() {
+	local k p list
+	for k in 0 1 2; do
+		list=""
+		for ((p = (k == 2 && QUICK != 1 ? 2 * MAX : MAX); p <= TOTAL; p *= 2)); do list+=" $p,1"; done
+		[ -n "$list" ] && scale strongnodes/k${k}n${STRONG_NODES[$k]} "" "$list" $CUBE -k $k -n ${STRONG_NODES[$k]}
+	done
+}
+# MPI x OpenMP on the weak scaling's points of one node, 8 nodes and all of them: P / 8 processes of 8 threads (one per
+# CCD of 8 cores: 4 x 8 had the best solve on one node, job 3113388), the threads bound.
+step_hybrid() (
+	local k p n th=$HYBRID_THREADS
+	export OMP_PLACES=cores OMP_PROC_BIND=close
+	for k in $WEAK_K; do
+		for p in $(printf '%s\n' $MAX $((8 * MAX)) $TOTAL | awk -v total=$TOTAL '$1 <= total && !seen[$1]++'); do
+			n=$(nweak $(n0_of $k) $p)
+			if [ $p -le $MAX ]; then
+				scale hybrid/k${k}_p${p}_n$n "$COMPACT" "$((p / th)),$th" $CUBE -k $k -n $n
+			else
+				MPIEXEC_ARGS="-ppn $((MAX / th))" scale hybrid/k${k}_p${p}_n$n "" "$((p / th)),$th" $CUBE -k $k -n $n
+			fi
+		done
+	done
+)
+# The coarse solve on all the processes (TOTAL), over the network of step net, the weak scaling's last mesh at k = 1, 0:
+# MUMPS on ceil(N_c / R) processes, R from one process (1e9) to all of them (0; the default 20000 is the run of step
+# weak), then the matrix gathered on the process 0 and factorized by Eigen (-reproducibility on-fixed-nthreads).
+step_coarsesweep() {
+	local k n r
+	n=$(nweak $WEAK_N0 $TOTAL)
+	for k in 1 0; do
+		for r in 1000000000 5000 1000 0; do
+			scale coarsesweep/k${k}n${n}_R$r "" "$TOTAL,1" $CUBE -k $k -n $n -coarse-solver-max-rows-per-proc $r
+		done
+		scale coarsesweep/k${k}n${n}_gathered "" "$TOTAL,1" $CUBE -k $k -n $n -reproducibility on-fixed-nthreads
+	done
+}
+# The weak scaling's points of 8 nodes and all of them, k=1, over OFI's TCP (that of the rounds before), against the
+# network of step net.
+step_tcp() (
+	[ "$NODES" -gt 1 ] || { echo "skipped: one node"; exit 0; }
+	grep -q FI_PROVIDER=tcp "$OUT/mpi.env" 2> /dev/null && { echo "skipped: step net kept OFI's TCP"; exit 0; }
+	local p n
+	export MPIR_CVAR_CH4_NETMOD=ofi FI_PROVIDER=tcp
+	for p in $(printf '%s\n' $((8 * MAX)) $TOTAL | awk '!seen[$1]++'); do
+		n=$(nweak $WEAK_N0 $p)
+		scale tcp/k1_p${p}_n$n "" "$p,1" $CUBE -k 1 -n $n
+	done
+)
+# code_aster's cube (HHO elasticity), fhhos4 and HPDDM in turn on the same mesh, twice (code_aster builds its mesh once
+# per run: 5-20 min at 10-82M DoFs), up to all the processes: refined 4 to 7 times (167k, 1.3M, 10.3M, 82M DoFs at
+# k = 1: LINEAIRE), the weak scalings at ~40k and ~80k DoFs per process (4 / 32 / 256 and 2 / 16 / 128 / 1024), the
+# strong ones of 1.3M (16 to 256) and 10.3M (128 to 1024); then k = 2 (QUADRATIQUE: ~90k DoFs per process on 4 / 32 /
+# 256). The weak scaling's last point (82M) after the others: its mesh's time, HPDDM's memory are guesses.
+step_aster_scale() (
+	aster_activate
+	local cases case words solvers="fhhos4 hpddm fhhos4 hpddm"
+	if [ "$QUICK" = 1 ]; then
+		cases=("2 2" "3 4"); k2=("2 4")
+	else
+		cases=("4 2" "4 4" "5 16" "5 32" "5 64" "5 128" "5 256" "6 128" "6 256" "6 512" "6 1024" "7 1024")
+		k2=("4 4" "5 32" "6 256")
+	fi
+	for case in "${cases[@]}"; do
+		read -r -a words <<< "$case"
+		[ ${words[1]} -le $TOTAL ] || continue
+		ASTER_TIME_LIMIT=$((words[0] >= 7 ? 5400 : words[0] >= 6 ? 2400 : 1200)) aster_run scale cube ${words[0]} "$solvers" ${words[1]}
+	done
+	for case in "${k2[@]}"; do
+		read -r -a words <<< "$case"
+		[ ${words[1]} -le $TOTAL ] || continue
+		ASTER_TIME_LIMIT=$((words[0] >= 6 ? 2400 : 1200)) aster_run scale cube ${words[0]} "$solvers" ${words[1]} FORMULATION=QUADRATIQUE
+	done
 )
 
 run() {

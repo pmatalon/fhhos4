@@ -73,7 +73,7 @@ From `build/`:
 ctest --output-on-failure
 ```
 
-371 tests, ~7.5 min (`ctest -E HPConfig` skips the 8 slowest). Most check the
+375 tests, ~7.5 min (`ctest -E HPConfig` skips the 8 slowest). Most check the
 iteration counts of the papers in `reproducibility/` — see `tests/README.md`. Covers
 `Program_Diffusion_HHO` and `Program_BiHarmonic_HHO` (HHO, static condensation), 2D/3D,
 in-house, GMSH and polygonal meshes, the full Neumann problem (`FullNeumann*`, 2D), and the library (`UAMGLibrary*`,
@@ -172,14 +172,16 @@ Keep each document up to date in the same commit as the change it describes. Whe
   program or the sources. `README_library.md`, the landing page, has numbered sections (the user's structure): 1. The
   algorithm in a nutshell (in a few lines: p-levels, then h-levels and how the blocks give the aggregation), 2.
   Applicability, 3. How to use (the uncondensed system to give, then a link to the page of each interface and to the
-  shared pages); license last. `library/doc/`: a page per interface, each with two sections, Installation and How
-  to use (`cpp.md`: from source, conda, Spack, the build options, link; symmetric and non-symmetric systems,
-  use as a preconditioner; `python.md`; `petsc.md`: its options too), and the pages shared by the three (`system.md`: the inputs and the other
-  matrix formats; `mpi.md`: several processes; `parameters.md`: the parameters and the constraints). Each page starts
-  with a link back to `README_library.md`; those of the interfaces then have a table of contents (their sections, then
-  the shared pages). Rules:
-  - no details of the algorithm beyond that, no measurements, no client codes (HArDCore3D, Disk++), no internal
-    files (`PERFORMANCE.md`, tests, `docs/`): they go in `docs/*.md` or `PERFORMANCE.md`;
+  shared pages), 4. Performance (a link to its page); license last. `library/doc/`: a page per interface, each with two
+  sections, Installation and How to use (`cpp.md`: from source, conda, Spack, the build options, link; symmetric and
+  non-symmetric systems, use as a preconditioner; `python.md`; `petsc.md`: its options too), and the pages shared by the
+  three (`system.md`: the inputs and the other matrix formats; `mpi.md`: several processes; `parameters.md`: the
+  parameters and the constraints), and `performance.md`: the scaling curves of a cluster round, its figures in
+  `library/doc/img/` drawn by `scripts/perf/plot_curves.py`, with the test, the parameters and the machine. Each page
+  starts with a link back to `README_library.md`; those of the interfaces then have a table of contents (their sections,
+  then the shared pages). Rules:
+  - no details of the algorithm beyond that, no measurements (but `performance.md`), no client codes (HArDCore3D,
+    Disk++), no internal files (`PERFORMANCE.md`, tests, `docs/`): they go in `docs/*.md` or `PERFORMANCE.md`;
   - the matrices, vectors and other math of the text in LaTeX (GitHub's math: $A_{TT}$, not `A_TT`), in code font only
     within code (a call, a member, a variable of an example); `$...$` inline, without a space inside the dollars;
     display formulas in ` ```math ` blocks (inside `$$...$$`, Markdown eats the backslashes: `\|`, `\\`, `\{`),
