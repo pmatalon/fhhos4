@@ -83,6 +83,13 @@ the given bases.
   sequential, and on several threads runs on the cells renumbered in that order (in parallel), whose neighbours are
   then mostly in the cache.
 - Interpolation of 1: the constant modes are rescaled before the h-coarsening (`UncondensedLevel::CoarsenMesh()`).
+- A face of no cell (no entry stored in its columns of `A_TF`: all its DoFs fixed, rows and columns zeroed) gets no
+  coarse face: its rows of P are empty, only the smoothers of its level see it (`CoarseningPass::CollapseInterfaces()`).
+  With every coarsening prolongation, chained as multigrid prolongation (the library's); the program's other
+  multigrid prolongations (`-prolong`) stop with an error (`UncondensedLevel::CoarsenInFlatPasses()`). Not checked: that
+  it is coupled to no other face. Zeros stored there (PETSc's `MatZeroRowsColumns()`, Code_Aster's `AFFE_CHAR_CINE`)
+  make it a face of its cells on the levels of the system's degree, a face as the others (its coupling 0,
+  `HybridAlgebraicMesh::CouplingValue()`); the p-levels drop them (`ExtractCoarseMatrix()`).
 - Coarsening prolongation, program default `ReconstructSmoothedTraceOrInject` (P_F, the papers'): trace of
   `-A_TcTc^{-1} A_TcFc` on the removed faces, smoothed by block Jacobi omega = 2/3; chained as multigrid prolongation.
 - Library default `HarmonicExtensionOrInject` (`-coarsening-prolong 10`, `Prolongation::HarmonicExtension`): the

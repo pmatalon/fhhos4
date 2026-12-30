@@ -50,6 +50,11 @@
   parameter to set; so it does if none has them. Otherwise, it writes the values found into these parameters (printed
   with `Verbosity = 1`). With `Dimension` and the degrees set, `PolynomialSpace` alone is inferred, from the stored
   entries too (P if they don't tell), and `VectorComponents` is 1 if not set.
+- **The fixed DoFs** (Dirichlet): in no block, their contribution moved to the right-hand side; or in the blocks, their
+  rows and columns zeroed but for their diagonal (e.g. 1, as PETSc's `MatZeroRowsColumns()`), their solution
+  $b_i / a_{ii}$. A face whose DoFs are all fixed then belongs to no cell: the solver leaves it out of its coarse
+  levels, as if it were in no block. At degree 0, zeros stored in its columns of $A_{TF}$ (as `MatZeroRowsColumns()`
+  leaves them) make it a face of these cells, solved as the others (above, the p-levels drop them).
 - **A vector-valued unknown** of $n$ components: `VectorComponents = n`. Each cell and face block holds the scalar basis
   times each unit vector, **interleaved by component** (array of structures): $\varphi_i e_c$ is the DoF $n i + c$ of the
   block.
@@ -86,7 +91,8 @@ fhhos4::JoinVector(x_T, x_F, cells, faces, x); // the DoFs of x in no list uncha
   arrays) with the index type `std::int32_t` or `std::int64_t`.
 - The lists: `std::int32_t` or `std::int64_t`; each DoF in one list at most. The order of the lists gives the order of
   the blocks, and that of the DoFs of each cell or face the order of its basis (reorder them, e.g. by degree, here).
-- The Dirichlet DoFs, in no list: move their contribution to the right-hand side first ($b - M x_D$).
+- The Dirichlet DoFs, in no list: move their contribution to the right-hand side first ($b - M x_D$). Or in the lists,
+  their rows and columns zeroed (see [Inputs](#inputs)).
 - `ExtractBlocksSym()` gives the lower triangular parts of $A_{TT}$ and $A_{FF}$ (what `SetupSym()` reads),
   `ExtractBlocksNonSym()` the four blocks in full.
 

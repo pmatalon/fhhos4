@@ -55,7 +55,10 @@ public:
 	UninitializedVector<BigNumber> CellAggregate;
 	UninitializedVector<char> FaceRemoved;         // face interior to an aggregate
 	BigNumber NCoarseFaces = 0;
-	UninitializedVector<BigNumber> FaceCoarseFace; // coarse face of each kept face (-1 for the removed faces)
+	// Coarse face of each kept face; -1 for the removed faces and the faces of no cell (no non-zero in their columns of
+	// A_T_F: e.g. a face whose DoFs are all fixed, rows and columns zeroed, 1 on the diagonal), which the prolongation
+	// leaves out (empty rows): only the smoothers of the level see them
+	UninitializedVector<BigNumber> FaceCoarseFace;
 	IndexLists AggregateCoarseFaces;  // coarse faces of each aggregate, increasing
 	// The two aggregates of each coarse face (CollapseInterfaces()): the first one, then the second one, greater (an
 	// aggregate of another process on several processes, see DistributedPass), or -1 for the boundary of the first one
@@ -645,8 +648,8 @@ public:
 			}
 		}
 		ParallelAssign(FaceCoarseFace, NFaces, (BigNumber)-1);
-		bool faceOfNoCell = false, faceOfMoreCells = false;
-		#pragma omp parallel for reduction(||: faceOfNoCell, faceOfMoreCells)
+		bool faceOfMoreCells = false;
+		#pragma omp parallel for reduction(||: faceOfMoreCells)
 		for (BigNumber f = 0; f < NFaces; ++f)
 		{
 			faceOfMoreCells = faceOfMoreCells || FaceCells.Size(f) > 2;
@@ -656,14 +659,9 @@ public:
 				FaceCoarseFace[f] = coarseFace(CellAggregate[FaceCells[f][0]], CellAggregate[FaceCells[f][1]]);
 			else if (FaceCells.Size(f) == 1)
 				FaceCoarseFace[f] = boundaryCoarseFace(CellAggregate[FaceCells[f][0]]);
-			else if (NOwnedFaces < 0 || f < NOwnedFaces) // a face of another process may belong to none of the cells
-				faceOfNoCell = true;
+			// a face of no cell: no coarse face (also a face of another process coupled through its cells only)
 		}
-		// As in HybridAlgebraicMesh::Coarsen(), a face of no cell (no non-zero in its columns of A_T_F) would get no coarse
-		// face (on several processes: the errors of all of them)
 		const Communicator& comm = Communicator::Current();
-		if (comm.Any(faceOfNoCell))
-			Utils::FatalError("UncondensedAMG: a face belongs to no cell (its columns of A_T_F are zero): it has no coarse face.");
 		// The blocks of a coarse level where the cells are coupled to the faces of non-neighbouring cells (e.g. with the
 		// multigrid prolongation ReconstructionTrace, -prolong 1): not a mesh, which the interface collapsing assumes
 		// (HybridAlgebraicMesh::Coarsen() left faces without coarse face, and crashed)
@@ -1318,7 +1316,7 @@ public:
 					for (size_t p = removedRowStart[i]; p < removedRowEnd[i]; ++p)
 						chunk.Add(rr.Cols[p], rr.Values[p]);
 				}
-				else if (FaceCoarseFace[f] >= 0) // not a face of another process without cell in the pass (empty row)
+				else if (FaceCoarseFace[f] >= 0) // not a face of no cell (empty row)
 					chunk.Add(FaceCoarseFace[f] * fbs + i % fbs, 1.0);
 				chunk.EndRow();
 			}
@@ -1336,7 +1334,10 @@ public:
 			{
 				BigNumber f = i / fbs;
 				if (!FaceRemoved[f])
-					chunk.Add(FaceCoarseFace[f] * fbs + i % fbs, 1.0);
+				{
+					if (FaceCoarseFace[f] >= 0) // not a face of no cell
+						chunk.Add(FaceCoarseFace[f] * fbs + i % fbs, 1.0);
+				}
 				else if (faceProlongation == UAMGFaceProlongation::BoundaryAggregatesInteriorAverage)
 				{
 					BigNumber K = CellAggregate[FaceCells[f][0]];

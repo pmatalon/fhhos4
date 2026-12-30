@@ -901,7 +901,8 @@ public:
 					for (BigNumber e = 0; e < (BigNumber)fineCellAggregate.size(); ++e)
 						fineCellAggregate[e] = pass.CellAggregate[fineCellAggregate[e]];
 				}
-				#pragma omp parallel for
+				bool faceOfNoCell = false;
+				#pragma omp parallel for reduction(||: faceOfNoCell)
 				for (BigNumber f = 0; f < (BigNumber)fineFaceState.size(); ++f)
 				{
 					BigNumber state = fineFaceState[f];
@@ -910,8 +911,14 @@ public:
 					else if (pass.FaceRemoved[state])
 						fineFaceState[f] = -1 - pass.CellAggregate[pass.FaceCells[state][0]];
 					else
+					{
 						fineFaceState[f] = pass.FaceCoarseFace[state];
+						faceOfNoCell = faceOfNoCell || fineFaceState[f] < 0;
+					}
 				}
+				// Its coarse face -1 would read as removed (the prolongations of FaceAggregation need a coarse face)
+				if (faceOfNoCell)
+					Utils::FatalError("UncondensedAMG: a face belongs to no cell (its columns of A_T_F are zero): only the chained coarsening prolongations (the default multigrid prolongation) leave it out.");
 			}
 
 			phase.Stop();

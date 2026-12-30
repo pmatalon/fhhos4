@@ -547,6 +547,8 @@ public:
 
 		double minKappa = min(e1Kappa, e2Kappa);
 		double maxKappa = max(e1Kappa, e2Kappa);
+		if (maxKappa == 0) // zero blocks (e.g. a face whose DoFs are all fixed, the zeros stored): no coupling, not 0/0
+			return 0;
 
 		return coupling * (minKappa / maxKappa);
 	}

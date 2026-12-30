@@ -527,7 +527,9 @@ namespace fhhos4
 		//----------------------------- Setups and solves -----------------------------//
 
 		// Setup for a symmetric positive definite system, from its blocks (A_FT = A_TF^T), without the DoFs of the
-		// Dirichlet faces. Computes the condensed matrix A = A_FF - A_FT A_TT^{-1} A_TF (CondensedMatrix()), and keeps what
+		// Dirichlet faces, or with them, their rows and columns zeroed but for their diagonal (a face whose DoFs are all
+		// fixed belongs to no cell: left out of the coarse levels; at degree 0, a face as the others if the zeros of its
+		// columns are stored). Computes the condensed matrix A = A_FF - A_FT A_TT^{-1} A_TF (CondensedMatrix()), and keeps what
 		// Solve(b_T, b_F, x_T, x_F) needs: the blocks may be freed after the setup.
 		// A_TT (cells x cells), A_TF (cells x faces), A_FF (faces x faces): the DoFs of each cell (resp. face) are
 		// contiguous, in the order of the rows (resp. columns) of A_TF. A_TT and A_FF are read from their lower triangular

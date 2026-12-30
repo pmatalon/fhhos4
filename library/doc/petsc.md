@@ -106,7 +106,9 @@ PetscCall(PCFHHOS4SetIS(pc, cells, faces));
 In petsc4py: `pc.compose("fhhos4_cells", cells)` and `pc.compose("fhhos4_faces", faces)`. The index sets
 may leave out rows of the matrix that are not cell or face DoFs, e.g. the Dirichlet DoFs that `MatZeroRowsColumns()`
 replaced by a row with 1 on the diagonal. On these rows, the preconditioner returns the residual unchanged, the exact
-solve of such a row.
+solve of such a row. They may also stay in the index sets: a face whose rows are all such rows belongs to no cell,
+and the preconditioner leaves it out of its coarse levels (at degree 0, the zeros that `MatZeroRowsColumns()` stores
+make it a face as the others).
 
 **In both cases:**
 

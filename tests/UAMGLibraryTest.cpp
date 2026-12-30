@@ -924,6 +924,86 @@ TEST(UAMGLibrary, FirstComponentFixedOnSomeFaces)
 		EXPECT_NEAR(y_F[i], b_F[i / 2], 1e-8);
 }
 
+// Faces whose DoFs are all fixed, kept in the blocks (as PETSc's MatZeroRowsColumns(), Code_Aster's AFFE_CHAR_CINE):
+// their rows and columns zeroed, 1 on the diagonal. They belong to no cell: left out of the coarse levels. The
+// solution of the system where they are eliminated, and b_F on them; with both prolongations, with Gauss-Seidel and
+// the default smoothers. With the zeros stored (degree 0: no p-level drops them), faces as the others, some between two
+// cells (their coupling 0).
+TEST(UAMGLibrary, FacesOfNoCell)
+{
+	HybridSystem system(32);
+	auto fixed = [](Eigen::Index face) { return face % 7 == 0; };
+	std::vector<Eigen::Triplet<double>> kept; // the selection of the faces not fixed
+	for (Eigen::Index f = 0; f < system.A_FF.rows(); ++f)
+		if (!fixed(f))
+			kept.emplace_back((int)f, (int)kept.size(), 1.0);
+	ColMajorMatrix select(system.A_FF.rows(), (Eigen::Index)kept.size());
+	select.setFromTriplets(kept.begin(), kept.end());
+	HybridSystem::Matrix eliminatedA_TF = system.A_TF * select;
+	HybridSystem::Matrix eliminatedA_FF = select.transpose() * system.A_FF * select;
+	Eigen::VectorXd eliminatedFaceInterpOfOne = select.transpose() * system.FaceInterpOfOne;
+
+	Eigen::VectorXd b_T = Eigen::VectorXd::Random(system.A_TT.rows());
+	Eigen::VectorXd b_F = Eigen::VectorXd::Random(system.A_FF.rows());
+	Eigen::VectorXd eliminatedB_F = select.transpose() * b_F;
+	for (bool storedZeros : { false, true })
+	for (fhhos4::Prolongation prolongation : { fhhos4::Prolongation::HarmonicExtension, fhhos4::Prolongation::Reconstruction })
+	for (bool defaultSmoothers : { false, true })
+	{
+		HybridSystem::Matrix A_TF = system.A_TF;
+		HybridSystem::Matrix A_FF = system.A_FF;
+		if (storedZeros) // as MatZeroRowsColumns() leaves them
+		{
+			for (Eigen::Index i = 0; i < A_TF.outerSize(); ++i)
+				for (HybridSystem::Matrix::InnerIterator it(A_TF, i); it; ++it)
+					if (fixed(it.col()))
+						it.valueRef() = 0;
+			for (Eigen::Index i = 0; i < A_FF.outerSize(); ++i)
+				for (HybridSystem::Matrix::InnerIterator it(A_FF, i); it; ++it)
+					if (fixed(it.row()) || fixed(it.col()))
+						it.valueRef() = 0;
+		}
+		else
+		{
+			A_TF.prune([&](auto, auto j, auto) { return !fixed(j); });
+			A_FF.prune([&](auto i, auto j, auto) { return !fixed(i) && !fixed(j); });
+		}
+		for (Eigen::Index f = 0; f < A_FF.rows(); f += 7)
+			A_FF.coeffRef(f, f) = 1;
+		A_FF.makeCompressed();
+		auto configured = [prolongation, defaultSmoothers]()
+		{
+			fhhos4::Solver solver = ToySolver();
+			solver.Prolongation = prolongation;
+			if (defaultSmoothers)
+			{
+				solver.PreSmoother = fhhos4::Solver().PreSmoother;
+				solver.PostSmoother = fhhos4::Solver().PostSmoother;
+			}
+			return solver;
+		};
+		fhhos4::Solver eliminated = configured();
+		fhhos4::Solver solver = configured();
+		eliminated.SetupSym(system.A_TT, eliminatedA_TF, eliminatedA_FF, system.CellInterpOfOne, eliminatedFaceInterpOfOne);
+		Eigen::VectorXd x_T(b_T.size());
+		Eigen::VectorXd x_F = Eigen::VectorXd::Zero(eliminatedB_F.size());
+		fhhos4::Result reference = eliminated.Solve(b_T, eliminatedB_F, x_T, x_F);
+		EXPECT_TRUE(reference.Converged);
+		solver.SetupSym(system.A_TT, A_TF, A_FF, system.CellInterpOfOne, system.FaceInterpOfOne);
+		Eigen::VectorXd y_T(b_T.size());
+		Eigen::VectorXd y_F = Eigen::VectorXd::Zero(b_F.size());
+		fhhos4::Result result = solver.Solve(b_T, b_F, y_T, y_F);
+		EXPECT_TRUE(result.Converged);
+		EXPECT_LE(result.Iterations, reference.Iterations + 1);
+		EXPECT_LT((y_T - x_T).norm() / x_T.norm(), 1e-8);
+		EXPECT_LT((select.transpose() * y_F - x_F).norm() / x_F.norm(), 1e-8);
+		for (Eigen::Index f = 0; f < y_F.size(); f += 7)
+			EXPECT_NEAR(y_F[f], b_F[f], 1e-8);
+		std::cout << (storedZeros ? "stored zeros, " : "") << (prolongation == fhhos4::Prolongation::Reconstruction ? "Reconstruction" : "HarmonicExtension") << (defaultSmoothers ? ", default smoothers" : ", Gauss-Seidel")
+		          << ": iterations " << result.Iterations << " (eliminated " << reference.Iterations << ")" << std::endl;
+	}
+}
+
 // SingularMatrix with n components: the kernel of the n constants (the pure Neumann system ⊗ I_n), n pinned DoFs on the
 // coarsest level, the right-hand side projected on each component: the iterations and the solution of the scalar
 // system, on each component, with a compatible and an incompatible right-hand side, with both prolongations

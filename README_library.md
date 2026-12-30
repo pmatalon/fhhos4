@@ -53,7 +53,8 @@ Then, once the system is reduced to one unknown per cell and face, h-coarsening 
 
 Your code assembles the uncondensed system, i.e.
 - the matrix blocks $A_{TT}$, $A_{TF}$, $A_{FF}$ for a symmetric system, and $A_{FT}$ for a non-symmetric one,
-- the two blocks of the right-hand side $(b_T, b_F)$, without the DoFs of the Dirichlet faces (moved to the right-hand side).
+- the two blocks of the right-hand side $(b_T, b_F)$, without the DoFs of the Dirichlet faces (moved to the right-hand side),
+  or with them, their rows and columns zeroed (see [the inputs](library/doc/system.md#inputs)).
 
 That's it, no static condensation.
 The library condenses the system internally and solves it for both the
