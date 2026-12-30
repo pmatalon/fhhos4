@@ -45,7 +45,7 @@ namespace SparseMatrixOps
 		BigNumber nBlocks = nRows / rowBlockSize;
 		BigNumber nChunks = min(nBlocks, (BigNumber)(8 * Parallelism::NThreads())); // several chunks per thread, for load balancing
 		vector<RowChunkOf<Index>> chunks(nChunks);
-		auto chunkFirstRow = [&](BigNumber c) { return (nBlocks * c / nChunks) * rowBlockSize; };
+		auto chunkFirstRow = [&](BigNumber c) { return Parallelism::Chunk(nBlocks, c, nChunks).first * rowBlockSize; };
 
 		#pragma omp parallel for schedule(dynamic)
 		for (BigNumber c = 0; c < nChunks; ++c)

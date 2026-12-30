@@ -227,6 +227,9 @@ Unit tests of the parallel sparse matrix operations used in the setup of U-AMG (
 - **`SparseMatrixOpsTest.TripleProductGivesEigenProduct`** (1 case) — the Galerkin product as computed in the U-AMG setup, vs. Eigen's `P.transpose() * S.selfadjointView<Eigen::Lower>() * P`.
 - **`SparseMatrixOpsTest.FullFromLowerGivesSelfAdjointView`** (1 case) — `FullFromLower(S)` vs. Eigen's `S.selfadjointView<Eigen::Lower>()`.
 - **`SparseMatrixOpsTest.SelectRowsGivesCopiedRows`** (1 case) — `SelectRows` vs. the rows copied by `NonZeroCoefficients::CopyRows`.
+- **`SparseMatrixOpsTest.ChunksOfManyRowsOnManyThreads`** (1 case) — `Parallelism::Chunk()` (the chunks of
+  `BuildByRows()` and of the transposes) of 3.6M rows on 768 chunks: contiguous, covering the rows, of equal sizes to one
+  row (the product `n * c` overflowed the 32-bit indices).
 
 ## `ParallelReductionsTest.cpp`
 

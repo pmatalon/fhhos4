@@ -213,3 +213,20 @@ TEST(SparseMatrixOpsTest, SelectRowsGivesCopiedRows)
 	}
 	Parallelism::SetNThreads(0);
 }
+
+// The chunks of BuildByRows() and of the transposes (Parallelism::Chunk()) on the sizes of a large mesh on many threads:
+// 3.6M rows on 8 x 96 chunks overflowed the 32-bit indices (n * c), and the setup threw std::length_error
+TEST(SparseMatrixOpsTest, ChunksOfManyRowsOnManyThreads)
+{
+	const BigNumber n = 3'600'000, nChunks = 768;
+	BigNumber end = 0;
+	for (BigNumber c = 0; c < nChunks; ++c)
+	{
+		auto [begin, chunkEnd] = Parallelism::Chunk(n, c, nChunks);
+		ASSERT_EQ(begin, end) << "chunk " << c;
+		ASSERT_GE(chunkEnd - begin, n / nChunks) << "chunk " << c;
+		ASSERT_LE(chunkEnd - begin, n / nChunks + 1) << "chunk " << c;
+		end = chunkEnd;
+	}
+	EXPECT_EQ(end, n);
+}

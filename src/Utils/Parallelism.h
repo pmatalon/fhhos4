@@ -190,7 +190,8 @@ namespace Parallelism
 	// Iterations [begin, end) of the chunk c when n iterations are split into nChunks contiguous chunks, in order
 	inline pair<BigNumber, BigNumber> Chunk(BigNumber n, BigNumber c, BigNumber nChunks)
 	{
-		return { n * c / nChunks, n * (c + 1) / nChunks };
+		// n * c in 64 bits: in 32-bit indices, it overflows on many chunks (3.6M rows on 768 chunks)
+		return { (BigNumber)((int64_t)n * c / nChunks), (BigNumber)((int64_t)n * (c + 1) / nChunks) };
 	}
 
 	// Iterations [begin, end) of the calling thread when n iterations are split into contiguous chunks, one per thread of
