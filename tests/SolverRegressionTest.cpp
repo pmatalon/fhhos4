@@ -518,6 +518,14 @@ TEST(SolverThreadsTest, PhysicalCoresByDefault)
 		EXPECT_EQ(omp_get_max_threads(), 3);
 	}
 	EXPECT_EQ(omp_get_max_threads(), 3);
+
+	Parallelism::RequestedSolverNThreads() = 2; // -solver-threads: the solver on 2, the rest on -threads' 3
+	{
+		Parallelism::SolverThreads solverThreads;
+		EXPECT_EQ(omp_get_max_threads(), 2);
+	}
+	EXPECT_EQ(omp_get_max_threads(), 3);
+	Parallelism::RequestedSolverNThreads() = 0;
 	Parallelism::SetNThreads(0);
 	EXPECT_EQ(omp_get_max_threads(), nThreads);
 #endif

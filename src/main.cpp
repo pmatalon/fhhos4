@@ -646,6 +646,10 @@ void print_usage() {
 	cout << "              1     - sequential execution" << endl;
 	cout << "              other - requested number of threads" << endl;
 	cout << endl;
+	cout << "-solver-threads NUM" << endl;
+	cout << "      Number of threads of the solver (setup and solve), the rest of the program on those of -threads: e.g. the" << endl;
+	cout << "      assembly on all the cores, the solver on fewer (default: 0, as -threads says)." << endl;
+	cout << endl;
 	cout << "-reproducibility CODE" << endl;
 	cout << "      The reproducibility of the solution that the solver guarantees: the same solution, bit for bit, from run to" << endl;
 	cout << "      run, given the same binary, machine, matrix, options and number of processes (each process aggregates its" << endl;
@@ -872,6 +876,7 @@ int Run(int argc, char* argv[])
 		OPT_ApproxL2ProjNSubtriangulations,
 		// Misc
 		OPT_Threads,
+		OPT_SolverThreads,
 		OPT_Reproducibility,
 		OPT_Export,
 		OPT_VisuTolerance,
@@ -984,6 +989,7 @@ int Run(int argc, char* argv[])
 		 // Misc
 		 { "help", no_argument, NULL, 'h' },
 		 { "threads", required_argument, NULL, OPT_Threads },
+		 { "solver-threads", required_argument, NULL, OPT_SolverThreads },
 		 { "reproducibility", required_argument, NULL, OPT_Reproducibility },
 		 { "export", required_argument, NULL, OPT_Export },
 		 { "visu-tol", required_argument, NULL, OPT_VisuTolerance },
@@ -1680,6 +1686,9 @@ int Run(int argc, char* argv[])
 				break;
 			case OPT_Threads:
 				Parallelism::SetNThreads(atoi(optarg));
+				break;
+			case OPT_SolverThreads:
+				Parallelism::RequestedSolverNThreads() = atoi(optarg);
 				break;
 			case OPT_Reproducibility:
 			{

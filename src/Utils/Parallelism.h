@@ -116,8 +116,16 @@ namespace Parallelism
 #endif
 	}
 
-	// While in scope (or until End()): the number of threads of the solvers, WithoutHyperThreads() unless a number of
-	// threads was given to SetNThreads() (-threads), which then applies to the solvers too
+	// The number of threads of the solvers given by the program's -solver-threads (0: none given)
+	inline int& RequestedSolverNThreads()
+	{
+		static int nThreads = 0;
+		return nThreads;
+	}
+
+	// While in scope (or until End()): the number of threads of the solvers, RequestedSolverNThreads() if given, otherwise
+	// WithoutHyperThreads() unless a number of threads was given to SetNThreads() (-threads), which then applies to the
+	// solvers too
 	class SolverThreads
 	{
 	private:
@@ -127,7 +135,8 @@ namespace Parallelism
 		{
 #ifdef _OPENMP
 			int nThreads = omp_get_max_threads();
-			int solverNThreads = RequestedNThreads() > 0 ? nThreads : WithoutHyperThreads(nThreads);
+			int solverNThreads = RequestedSolverNThreads() > 0 ? RequestedSolverNThreads()
+			                     : RequestedNThreads() > 0 ? nThreads : WithoutHyperThreads(nThreads);
 			if (solverNThreads != nThreads)
 			{
 				_savedNThreads = nThreads;

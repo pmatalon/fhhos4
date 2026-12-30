@@ -207,7 +207,7 @@ Regression tests for configurations that used to crash, and for the argument def
 
 - **`Sizes/ThreadLocalTest`** (18 cases: `ResultsFollowIterationOrder` and `CoeffsFillMatrix` × loop sizes {0, 3, 1000} × {1, 4, 16} threads) and **`ThreadLocalNestedTest.CoeffsFillMatrix`** (1 case) — unit tests of `ThreadLocal`/`ThreadLocalCoeffs` (`src/Utils/Parallelism.h`): with `schedule(static)`, the thread-local results taken in thread order follow the iteration order; every coefficient added in a parallel loop ends up in the matrix, including in a loop nested in another parallel loop (executed by the calling thread only).
 
-- **`SolverThreadsTest.PhysicalCoresByDefault`** (1 case) — the thread count of the solvers (`Parallelism::SolverThreads`, `src/Utils/Parallelism.h`): at most one thread per physical core by default (unless `OMP_NUM_THREADS` or OpenMP's binding is set), the program's thread count back after the solver, and an explicit `-threads` (`SetNThreads()`) applied to the solver too.
+- **`SolverThreadsTest.PhysicalCoresByDefault`** (1 case) — the thread count of the solvers (`Parallelism::SolverThreads`, `src/Utils/Parallelism.h`): at most one thread per physical core by default (unless `OMP_NUM_THREADS` or OpenMP's binding is set), the program's thread count back after the solver, an explicit `-threads` (`SetNThreads()`) applied to the solver too, and `-solver-threads` (`RequestedSolverNThreads()`) to the solver only.
 
 ## `SparseMatrixOpsTest.cpp`
 
