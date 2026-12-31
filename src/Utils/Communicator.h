@@ -2,10 +2,12 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 #include <unistd.h>
@@ -442,6 +444,9 @@ class MPIEnvironment
 {
 private:
 	Communicator _world;
+#ifdef MPI_ENABLED
+	MPI_Comm _agreement = MPI_COMM_NULL; // AllReach()'s own: its barrier never matches a collective call of the code
+#endif
 public:
 	MPIEnvironment(int& argc, char**& argv)
 	{
@@ -451,6 +456,7 @@ public:
 		InitializingProcess() = getpid();
 		atexit(FinalizeIfNeeded);
 		_world = Communicator(MPI_COMM_WORLD);
+		MPI_Comm_dup(MPI_COMM_WORLD, &_agreement);
 		// The processes that run on the same CPUs share them: by default (without OMP_NUM_THREADS), as many threads per
 		// process as CPUs of the affinity divided among them, in the solvers as many as physical cores divided among them
 		int sharing = _world.SharingProcesses();
@@ -464,7 +470,29 @@ public:
 
 	const Communicator& World() const { return _world; }
 
-	// Ends all the processes (an error on some of them only would leave the others waiting)
+	// Whether all the processes call it within the timeout (each returns when all have, or at its timeout). After an
+	// error: on all of them, they can end normally; on some only, these must end all of them (Abort()).
+	bool AllReach(chrono::milliseconds timeout) const
+	{
+#ifdef MPI_ENABLED
+		MPI_Request request;
+		MPI_Ibarrier(_agreement, &request);
+		auto end = chrono::steady_clock::now() + timeout;
+		int reached = 0;
+		MPI_Test(&request, &reached, MPI_STATUS_IGNORE);
+		while (!reached && chrono::steady_clock::now() < end)
+		{
+			this_thread::sleep_for(chrono::milliseconds(1));
+			MPI_Test(&request, &reached, MPI_STATUS_IGNORE);
+		}
+		return reached;
+#else
+		return true;
+#endif
+	}
+
+	// Ends all the processes (an error on some of them only would leave the others waiting). Their output may be cut:
+	// mpiexec can kill them before it delivers what they have written.
 	[[noreturn]] static void Abort(int exitCode)
 	{
 #ifdef MPI_ENABLED

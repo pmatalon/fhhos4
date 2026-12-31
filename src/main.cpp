@@ -1,7 +1,6 @@
 #include <getopt.h>
 #include <chrono>
 #include <regex>
-#include <thread>
 #include "fhhos4_version.h"
 #include "Program.h"
 #include "ProgramArgumentsDefaults.h"
@@ -1878,14 +1877,11 @@ int main(int argc, char* argv[])
 		}
 		else
 			cerr << Utils::BeginRed << "Error (process " << world.Rank() << "): " << e.what() << Utils::EndColor << endl;
-		// An error usually occurs on all the processes: the first one prints it and ends all of them; the others wait,
-		// so that they don't end it before (they end all of them if the error is theirs alone)
-		if (world.IsDistributed())
-		{
-			if (!world.IsRoot())
-				this_thread::sleep_for(chrono::seconds(2));
+		// An error usually occurs on all the processes: they then end normally, MPI finalized, and mpiexec delivers all
+		// their output (MPI_Abort() could cut it: ProgramMPI_PartitionCache_OtherNumber_np3 lost its message). An error
+		// of some processes only, the others not there within 2 s: these end all of them.
+		if (world.IsDistributed() && !mpi.AllReach(chrono::seconds(2)))
 			MPIEnvironment::Abort(EXIT_FAILURE);
-		}
 		return EXIT_FAILURE;
 	}
 }

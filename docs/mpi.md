@@ -22,7 +22,8 @@ creates its threads at each of MUMPS's small calls, see `PERFORMANCE.md`). Build
   the reductions of the solvers: `MPI_COMM_WORLD` in the program, the solver's in a library call, `CallScope`),
   `Parallel::Dot/Norm/SquaredNorm` (the sum of the processes' sums; on a process, by blocks of rows: `docs/uamg.md`,
   "Krylov methods"), `MPIEnvironment` (main(); `MPI_Finalize()` at exit only in the initializing process, not in GTest's
-  death-test forks).
+  death-test forks; after an error, `AllReach()`: all the processes there within 2 s end normally, otherwise those
+  there end all of them by `Abort()`, which can cut the output mpiexec has not delivered yet).
 - `Parallelism::SharingProcesses()`: the processes of a node with the same affinity (mpiexec without binding) divide
   the default threads (OpenMP and solvers; the library: per `Comm`).
 - On one process, nothing distributed is built: the sequential code runs (same results). On several:
