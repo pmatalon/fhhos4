@@ -77,21 +77,38 @@ creates its threads at each of MUMPS's small calls, see `PERFORMANCE.md`). Build
   (`Multigrid::CoarseLevelNeeded()`; the library's `CoarseMatrixMaxRows`, `MinRowsPerProcess`): the aggregates stay
   within each process and the faces between processes are kept, so on many processes the total is out of reach.
   `Multigrid::RedistributeCoarseLevels` (`MultigridArguments`; internal, off: no parameter of the library nor option
-  of the program yet): the coarsest level, if an h-level, gathered on the process 0. Before each h-coarsening the loop
-  gives the level its rule (`Level::RedistributeCoarseLevel`: `!CoarseLevelNeeded()` of the coarse size, the same on
-  all the processes); if it says the coarsest, the end of `CoarsenInDistributedPasses()` gathers the local matrices of
-  the coarse cells on the process 0 in rank order (`LocalMatrices::GatherOnRoot()`, their faces in global numbers:
-  the owned faces are contiguous in rank order) and assembles the operator there as on one process (`Ac`, in the
-  precision of the level), instead of `_distributedAc`. The coarse level (`Level::Redistributed`) keeps on all the
-  processes its `FaceMap` (the layout of the finer level's coarse vectors) and its blocks; its operator is on the
-  process 0 only, a level of one process (`IsDistributed()` false). There, the coarse solver of one process (Eigen's,
-  or MUMPS on `MPI_COMM_SELF` with `CoarseSolver::MUMPS`; a singular matrix: `SingularSolver`, its kernel the
-  constants of the components of the h-level), its reductions on that process alone (`CurrentCommunicator`), its
-  errors raised on all (`CollectiveCheck()`); the others set up none. Each visit (V, W, K alike:
-  `Multigrid::GatheredCoarseCorrection()`): rc gathered on the process 0 in rank order, the coarse solve there, ec
-  scattered back to the owners of its rows (`GatheredOnRoot::SolveWith()` with a communicator, in the precision of the
-  level), timed with the coarse solve of the coarsest level; the other processes wait. A p-level as the coarsest, or a
-  stop the rule doesn't predict (the aggregation of the next level stalled), keeps the coarsest level on the processes.
+  of the program yet): where the coarsening on the processes stops, the coarse level, if an h-level, gathered on the
+  process 0, which coarsens it on as one process. Before each h-coarsening the loop gives the level its rule
+  (`Level::RedistributeCoarseLevel`: `!CoarseLevelNeeded()` of the coarse size on the processes, the same on all of
+  them); if it says stop, the end of `CoarsenInDistributedPasses()` gathers on the process 0, in rank order, the local
+  matrices of the coarse cells (`LocalMatrices::GatherOnRoot()`, their faces in global numbers: the owned faces are
+  contiguous in rank order) and their blocks (`GatherRowsOnRoot()`: `A_T_Tc`, `A_T_Fc`, `A_F_Tc` by its transpose,
+  the faces and cells in global numbers, no coefficient summed; the other processes keep none), and assembles the
+  operator there as on one process (`Ac`, in the precision of the level), instead of `_distributedAc`. The near null
+  space beyond the constants needs nothing more (on the h-levels, the constants of the m components), nor the kernel
+  of a singular matrix. The coarse level (`Level::Redistributed`) keeps on all the processes its `FaceMap` (the layout
+  of the finer level's coarse vectors); on the process 0 it is a level of one process (`IsDistributed()` false),
+  coarsened there by the code of one process (the flat passes, the smoothers, the coarse solver) down to
+  `MatrixMaxSizeForCoarsestLevel` (`CoarseLevelNeeded()` applies `MinRowsPerProcess` to the levels on the processes
+  only), never permuted in the downwind order (its rows: the finer level's gathered vectors); the other processes stop
+  at it, their coarsest level, without an operator. `Multigrid::SetupLevels()`: `createCoarseLevels()` builds the
+  levels on all the processes up to the gathered one, then those under it on the process 0 inside `CollectiveCheck()`
+  (its errors raised on all) and a communicator of that process alone (`CurrentCommunicator`: the passes' decisions,
+  Chebyshev's estimate, the logs' sums); `NumberOfLevels()` is the process 0's on all (`Max`). The setup's other loops
+  reach the levels of the process 0 there only, without collective calls: the K-cycle rule computes each level's bytes
+  once (a sum over the processes on the levels on the processes), the complexities add local counts there, the
+  kernels of its levels (`UncondensedAMG::InitializeCoarseSolver()`) are normalized on it alone, and
+  `SetupCoarseSolver()` sets up the coarse solver of its last level (Eigen's, or MUMPS on `MPI_COMM_SELF` with
+  `CoarseSolver::MUMPS`; a singular matrix: `SingularSolver`, pinned there) inside a `CollectiveCheck()` of all the
+  processes. Each visit (V, W, K alike: `Multigrid::GatheredCoarseCorrection()`): rc gathered on the process 0 in rank
+  order, then there, on its communicator alone, `CoarseCorrectionOnTheSameProcesses()` (the compatibility condition of
+  the gathered level and the switch of precision, which read its kernel and its precision there; its cycles, or the
+  K-cycle's Krylov iterations on it, down to the coarse solve), ec scattered back to the owners of its rows
+  (`GatheredOnRoot::SolveWith()` with a communicator, in the precision of the level); the gather and the scatter are
+  timed as the coarse solve of the gathered level (its cycles time their own phases); the other processes wait. With at
+  most `MatrixMaxSizeForCoarsestLevel` rows the gathered level stays the coarsest there too. A p-level where the
+  coarsening stops, or a stop the rule doesn't predict (the aggregation of the next level stalled), keeps the coarsest
+  level on the processes.
   Mixed precision as on one process: `DistributedMatrixOf<float>` (`Cast<float>()`; the constructions in double
   but `AssembleFromLocalRows<T>()`, its sums in double), `Level::SingleDistributedOperator`/`SingleDistributedP`; the
   finest level's float copy of the caller's matrix, the p-levels' operators in double until the end of the setup, the
@@ -164,9 +181,15 @@ set; `NearNullSpaceBeyondTheConstants`: a third function on 2 components, the it
 the level of the functions is the coarsest, an empty first process; singular, the kernel of the 3 functions mixed,
 also with the finest level as the coarsest; `ReproducibleModes`: repeated setups and solves bit for bit in both
 reproducible modes, symmetric, non-symmetric and singular, `l1bgs` = `l1hbgs` on one thread per process, MUMPS refused;
-`UAMGTest.cpp`'s `CoarsestLevelGatheredOnRoot`: `RedistributeCoarseLevels` against the coarse matrix gathered by the
-coarse solver of the reproducible mode, the same levels and iterations, symmetric, non-symmetric, singular, in mixed
-precision, with an empty first process; `GatherAndScatterOnRoot`: `GatheredOnRoot::SolveWith()` in rank order);
+`UAMGTest.cpp`'s `CoarsestLevelGatheredOnRoot`: `RedistributeCoarseLevels` with the gather at the coarsest level against
+the coarse matrix gathered by the coarse solver of the reproducible mode, the same levels and iterations, symmetric,
+non-symmetric, singular, in mixed precision, with an empty first process; `CoarseLevelsOnRoot`: the gather at the
+first h-level (a large `MinRowsPerProcess`), several levels on the process 0, against the switch off: the same
+solution, more levels, as many on all the processes, a few more iterations (the V-cycle, which loses the exact solve
+of the gathered level, against the same depth on the processes), symmetric, non-symmetric, singular, V and K (with
+and without its rule), mixed precision, an empty first process, bit for bit from run to run in `OnFixedNThreads`;
+`CoarseLevelsOnRootWithNearNullSpace`: the same under the level of 3 near null space functions, singular too;
+`GatherAndScatterOnRoot`: `GatheredOnRoot::SolveWith()` in rank order);
 `ctest -R ProgramMPI` (the program under `mpiexec`, L2 errors; 3D k=2 also the iterations of one process; 3D k=0
 `-uamg-nonsym` its 28 iterations on 4 processes, 200 without the l1 terms of the scalar sweeps, and in
 `-reproducibility on-any-nthreads`; MUMPS refused in a reproducible mode; `ProgramMPI_PartitionCache_*`: a partition written,

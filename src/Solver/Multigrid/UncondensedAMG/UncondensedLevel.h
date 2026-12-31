@@ -652,6 +652,18 @@ public:
 			// global numbering of the coarse faces
 			const Communicator& comm = *_coarseFaceMap->Comm;
 			LocalOp->Next.GatherOnRoot(LocalOp->Current, *_coarseFaceMap);
+			// Its blocks too, what its coarsening there reads (the cells in the same rank order, the faces and the
+			// cells numbered globally; A_F_Tc by its transpose, the rows of the cells, whose coefficients are on their
+			// owner only); on the other processes, none (the coarse level there: its faces, the layout of its vectors)
+			const IndexMap& faces = *_coarseFaceMap;
+			IndexMap cells(comm, this->A_T_Fc.rows() / _cellBlockSize);
+			auto globalFace = [&faces, fbs](BigNumber j) { return faces.Global(j / fbs) * fbs + j % fbs; };
+			GlobalNumber nCoarseCells = cells.GlobalSize;
+			if (UsesCellBlocks())
+				this->A_T_Tc = GatherRowsOnRoot(comm, this->A_T_Tc, nCoarseCells * _cellBlockSize, [&cells, this](BigNumber j) { return cells.Begin * _cellBlockSize + j; });
+			this->A_T_Fc = GatherRowsOnRoot(comm, this->A_T_Fc, faces.GlobalSize * fbs, globalFace);
+			if (!Symmetric)
+				this->A_F_Tc = SparseMatrixOps::Transpose(GatherRowsOnRoot(comm, SparseMatrixOps::Transpose(this->A_F_Tc), faces.GlobalSize * fbs, globalFace));
 			CollectiveCheck(comm, [&]()
 			{
 				if (!comm.IsRoot())
@@ -1022,6 +1034,42 @@ public:
 		phase.Switch(SetupTimes::CoarseOperators);
 		this->Ac = LocalOp->Current.template Assemble<T>(this->A_T_Fc.cols() / _faceBlockSize);
 		LocalOp->Assembled = &this->Ac;
+	}
+
+	// The rows of M of all the processes of comm, in rank order, on its process 0, their columns made global by
+	// globalColumn(j) (nCols columns in all): the matrix of all of them there (no coefficient summed: its values exact);
+	// empty on the others. Collective.
+	template <class GlobalColumn>
+	static SparseMatrix GatherRowsOnRoot(const Communicator& comm, const SparseMatrix& M, GlobalNumber nCols, GlobalColumn globalColumn)
+	{
+		vector<int> rowNonZeros(M.rows());
+		vector<GlobalNumber> columns;
+		vector<double> values;
+		for (BigNumber i = 0; i < M.rows(); i++)
+		{
+			for (SparseMatrix::InnerIterator it(M, i); it; ++it)
+			{
+				columns.push_back(globalColumn(it.col()));
+				values.push_back(it.value());
+				rowNonZeros[i]++;
+			}
+		}
+		vector<int> allRowNonZeros = comm.GatherV(rowNonZeros);
+		vector<GlobalNumber> allColumns = comm.GatherV(columns);
+		vector<double> allValues = comm.GatherV(values);
+		if (!comm.IsRoot())
+			return SparseMatrix();
+		vector<Eigen::Triplet<double, SparseMatrixIndex>> coefficients;
+		coefficients.reserve(allValues.size());
+		size_t k = 0;
+		for (size_t i = 0; i < allRowNonZeros.size(); i++)
+		{
+			for (int c = 0; c < allRowNonZeros[i]; c++, k++)
+				coefficients.emplace_back((SparseMatrixIndex)i, (SparseMatrixIndex)allColumns[k], allValues[k]);
+		}
+		SparseMatrix all(allRowNonZeros.size(), nCols);
+		all.setFromTriplets(coefficients.begin(), coefficients.end());
+		return all;
 	}
 
 	// The product P_1 P_2 ... P_n of the prolongations of the passes, from the coarse side: P_1 (P_2 (... P_n)). Only the
@@ -2080,7 +2128,9 @@ public:
 			return;
 		}
 		Utils::Log() << nOneSided << " one-sided couplings, " << nCycleBreaks << " cycles broken";
-		bool permute = PermuteInDownwindOrder && std::is_same_v<T, float> && !this->IsDistributed();
+		// Not a level gathered on the process 0: its rows are those of the gathered vectors of the finer level, which is
+		// distributed (its transfers in their global numbering)
+		bool permute = PermuteInDownwindOrder && std::is_same_v<T, float> && !this->IsDistributed() && !this->Redistributed;
 		if (permute)
 		{
 			Utils::Log() << ", the matrices of the cycle permuted in this order" << endl;
@@ -2091,7 +2141,7 @@ public:
 			return;
 		}
 		if (PermuteInDownwindOrder)
-			Utils::Log() << ", not permuted (" << (this->IsDistributed() ? "on several processes" : "in double precision") << ")";
+			Utils::Log() << ", not permuted (" << (this->IsDistributed() ? "on several processes" : this->Redistributed ? "gathered on the process 0" : "in double precision") << ")";
 		Utils::Log() << endl;
 		this->PreSmoother->SetSweepOrder(&_downwindOrder);
 		this->PostSmoother->SetSweepOrder(&_downwindOrder);

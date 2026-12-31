@@ -57,7 +57,8 @@ the given bases.
   accumulate in the iterates until the rounding errors of A x stall the true residual.
 - The other levels in double (`Multigrid::EnforceCompatibilityCondition`, set with `SingularMatrix`): their right-hand
   side, the restricted residual, projected onto Im(A) (`UncondensedLevel::EnforceCompatibilityCondition()`, the kernel
-  of the level computed at the setup as the coarsest's: `UncondensedLevel::Kernel`). In exact arithmetic it is in Im(A)
+  of the level computed at the setup as the coarsest's: `UncondensedLevel::Kernel`; in
+  `Multigrid::CoarseCorrectionOnTheSameProcesses()`, after the gather for a level gathered on the process 0). In exact arithmetic it is in Im(A)
   already (z_c^T P^T r = (P z_c)^T r = 0, P mapping the kernel of the level into that of the finer one); this removes
   the rounding errors of the finer levels. The levels in single precision have none (the hook is in double): their
   right-hand sides come from the finest, projected. Their iterates are not projected (the geometric multigrid's
@@ -151,7 +152,8 @@ Precision: with the mixed precision, the finest level and the p-levels of degree
 level of the functions and the h-levels under it in double (`CreateCoarseLevel()`): there a rotation is a global
 function, whose energy is the small difference of large coefficients (those of its translation part, as |x|^2 / h^2),
 lost in single precision (the cycle diverges on a fine mesh). The cycle changes precision at that step
-(`Multigrid::CycleIn()`: the restricted residual cast to double, `CoarseCorrection<double>()`, its result cast back),
+(`Multigrid::CoarseCorrectionOnTheSameProcesses()`: the restricted residual cast to double,
+`CyclesOnTheCoarserLevel<double>()`, its result cast back),
 as it does for the coarsest solve; the level in double extracts its blocks from the operators in double of the finer
 level (`SetupOperatorByBlockExtraction()`).
 

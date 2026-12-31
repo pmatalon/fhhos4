@@ -2104,6 +2104,37 @@ there), 14 nodes `par` and 18 `seq` (be-seq004 to 026, a type not seen before, i
   `strongnodes` 42 min, `hybrid` 21 min, `coarsesweep` 32 min: the steps other than `aster_scale` took longer than
   estimated.
 
+2026-12-31, the coarse levels on rank 0 (`.scratch/coarse-levels-on-fewer-processes`, issue 02):
+`Multigrid::RedistributeCoarseLevels` on (a temporary environment variable, reverted) against off, one node of the
+laptop, plugged in, `-s fcglibuamg` (the program's values), `BLIS_NUM_THREADS=1`, interleaved, best of 2, elapsed setup
+/ solve (s). Ratios are times on / times off (x0.5: twice faster). A large `-min-rows-per-proc` imitates many processes:
+off, the distributed coarsening stops at a level of 10-58k rows, factorized by MUMPS; on, that level is gathered on rank
+0, which coarsens it on down to `CoarseMatrixMaxRows` (1000) while the other ranks wait. The same iterations (24 at k=0,
+26 at k=1). Scripts and logs: `build-mpi/bench_coarse_on_root/` (`run.sh`).
+
+| Case | P x threads | off | on | ratios |
+|---|---|---|---|---|
+| Cube-tet k=0 n=32, `-min-rows-per-proc 5000`: 10.2k rows gathered, 3 -> 5 levels | 4 x 2 | 0.750 / 0.820 | 0.491 / 0.585 | x0.65 / x0.71 |
+| | 8 x 1 | 0.903 / 0.869 | 0.493 / 0.602 | x0.55 / x0.69 |
+| Cube-tet k=1 n=32, `-min-rows-per-proc` 15000 / 7500: 57.8k rows gathered, 3 -> 6 levels | 4 x 2 | 2.451 / 3.219 | 0.973 / 2.759 | x0.40 / x0.86 |
+| | 8 x 1 | 2.856 / 3.257 | 1.107 / 2.950 | x0.39 / x0.91 |
+
+- The coarse levels (from the gathered one, level 2; rank 0's table, the runs of the second round): the setup, MUMPS's
+  factorization against rank 0's levels, k=0 0.36 -> 0.03 s (4 x 2), 0.48 -> 0.05 (8 x 1); k=1 1.67 -> 0.11, 2.08 ->
+  0.24. The solve, MUMPS's solves against rank 0's levels: k=0 0.38 -> 0.11 s, 0.42 -> 0.15; k=1 0.96 -> 0.45, 1.01 ->
+  0.70 (rank 0 on one thread: 15.6 ms per visit of the 57.8k-row level with its coarser levels).
+- Visits, off (MUMPS) / on (levels 2 to the coarsest): k=0 31 / 39-42 (4 x 2), 31 / 41 (8 x 1); k=1 28 / 46, 58, 59,
+  59 (4 x 2), 28 / 45, 63, 64, 64 (8 x 1). The K-cycle visits rank 0's levels 1.5-2.3 times as often as MUMPS's
+  coarsest, and level 1 also a little more (28-31 -> 32-33: its second iteration, the correction no longer exact).
+- The gather and the scatter of each visit (timed as level 2's coarse solve) are within the 2% of the tables: no
+  persistent buffers needed at these visits.
+- Peak memory per process at k=1 on 4 x 2: off 0.82-0.97 GB, on 0.82-0.85 GB (MUMPS's factors gone).
+- Off on 4 x 2 without `BLIS_NUM_THREADS=1`, MUMPS's solves took 3.58 s (115 ms per visit, against 12 ms with it):
+  BLIS's threads on the cores of the processes (`scripts/cluster/run.pbs` sets it).
+- At 1024 processes on the cluster, the coarsest at k=1 (31.2k rows) took 1.65 s to factorize and 2.09 s to solve
+  (2026-12-30 above): the gather from 1024 processes, the wait of the other ranks and the visits on rank 0 are to measure
+  there (issue 03).
+
 **The reproducibility modes** (2026-11-26, ADR-0024): the cost of `-reproducibility on-any-nthreads` against `none`
 (the default), within the memory caps, plugged in, best of 2, elapsed setup / solve (s). Ratios are times with / times
 without (x0.5: twice faster). Scripts and logs: `build/bench_repro/` (`run.sh`), `build-mpi/bench_repro_mpi/`.
@@ -2304,7 +2335,9 @@ Next ideas:
 3. **The coarse levels on fewer processes**: on many processes the reductions of the K-cycle on the coarse levels, and the
    coarsest level (MUMPS on all the processes), cost latency; agglomerate the levels with few rows per process (as
    hypre, AGMG), and factorize the coarsest level on a subset of the processes. On 4 processes, the coarse matrix
-   gathered on one (the reproducible modes) made the solve x0.33-0.64 (2026-11-26 above).
+   gathered on one (the reproducible modes) made the solve x0.33-0.64 (2026-11-26 above). Stage 1 (the coarse levels
+   gathered on rank 0 and coarsened on there, behind an internal switch): on 4-8 processes the setup x0.39-0.65, the
+   solve x0.69-0.91 (2026-12-31 above); at 1024 on the cluster after issue 03.
 4. The fresh memory of the setup on several processes (2026-12-10 above): the steps only it has are now x0.1-0.7 of
    theirs, the beam's setup x0.83-0.94 (x0.96-0.98 in a noisier batch), x0.74-0.93 on MPI only; part of the time saved moved to the steps
    after, which fault the pages these left free (148k per rank on the beam on 2 x 4). Fewer fresh bytes in total: the

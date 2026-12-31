@@ -173,190 +173,224 @@ private:
 		bool redistribute = this->RedistributeCoarseLevels && distributedA && distributedA->Comm().IsDistributed();
 
 
-		// Creation of the coarse levels
-		while (CoarseLevelNeeded(currentLevel, levelNumber))
+		// Creation of the coarse levels, until one gathered on the process 0 (Level::Redistributed): its coarser levels
+		// below
+		auto createCoarseLevels = [&]()
 		{
-			coarseningType = ChangeCoarseningType(currentLevel, coarseningType);
-
-			// Mesh coarsening if needed
-			if (coarseningType == CoarseningType::H || coarseningType == CoarseningType::HP)
+			while (CoarseLevelNeeded(currentLevel, levelNumber))
 			{
-				if (this->NumberOfMeshes == 0 || numberOfMeshes < this->NumberOfMeshes)
-				{
-					// The coarse level gathered on the process 0 if it is the coarsest, by the rule of this loop: the same
-					// decision on all the processes (the size of the coarse level is that of all of them)
-					currentLevel->RedistributeCoarseLevel = nullptr;
-					if (redistribute)
-						currentLevel->RedistributeCoarseLevel = [this, levelNumber, degree = currentLevel->PolynomialDegree()](GlobalNumber nUnknowns) { return !CoarseLevelNeeded(nUnknowns, degree, levelNumber + 1); };
-					// Mesh coarsening
-					currentLevel->CoarsenMesh(this->H_CS, this->FaceCoarseningStgy, this->BdryFaceCollapsing, this->CoarseningFactor, noCoarserMeshProvided, coarsestPossibleMeshReached);
+				coarseningType = ChangeCoarseningType(currentLevel, coarseningType);
 
-					if (noCoarserMeshProvided || coarsestPossibleMeshReached)
+				// Mesh coarsening if needed
+				if (coarseningType == CoarseningType::H || coarseningType == CoarseningType::HP)
+				{
+					if (this->NumberOfMeshes == 0 || numberOfMeshes < this->NumberOfMeshes)
 					{
-						// If no coarser mesh, then p-coarsening if needed
-						if ((this->HP_CS == HP_CoarsStgy::H_then_P || this->HP_CS == HP_CoarsStgy::HP_then_P) && currentLevel->PolynomialDegree() > this->CoarsePolyDegree)
+						// The coarse level gathered on the process 0 if it is the coarsest, by the rule of this loop: the same
+						// decision on all the processes (the size of the coarse level is that of all of them)
+						currentLevel->RedistributeCoarseLevel = nullptr;
+						if (redistribute)
+							currentLevel->RedistributeCoarseLevel = [this, levelNumber, degree = currentLevel->PolynomialDegree()](GlobalNumber nUnknowns) { return !CoarseLevelNeeded(nUnknowns, degree, levelNumber + 1, true); };
+						// Mesh coarsening
+						currentLevel->CoarsenMesh(this->H_CS, this->FaceCoarseningStgy, this->BdryFaceCollapsing, this->CoarseningFactor, noCoarserMeshProvided, coarsestPossibleMeshReached);
+
+						if (noCoarserMeshProvided || coarsestPossibleMeshReached)
 						{
-							if (currentLevel->PolynomialDegree() > this->CoarsePolyDegree)
-								coarseningType = CoarseningType::P;
+							// If no coarser mesh, then p-coarsening if needed
+							if ((this->HP_CS == HP_CoarsStgy::H_then_P || this->HP_CS == HP_CoarsStgy::HP_then_P) && currentLevel->PolynomialDegree() > this->CoarsePolyDegree)
+							{
+								if (currentLevel->PolynomialDegree() > this->CoarsePolyDegree)
+									coarseningType = CoarseningType::P;
+								else
+								{
+									if (coarsestPossibleMeshReached)
+										Utils::Warning("Cannot define a lower level because the mesh cannot be coarsened any more and the degree cannot be lowered.");
+									if (noCoarserMeshProvided)
+										Utils::Warning("Cannot define a lower level because no coarser mesh has been provided and the degree cannot be lowered.");
+									break; // stop building levels
+								}
+							}
 							else
 							{
 								if (coarsestPossibleMeshReached)
-									Utils::Warning("Cannot define a lower level because the mesh cannot be coarsened any more and the degree cannot be lowered.");
+									Utils::Warning("Cannot define a lower level because the mesh cannot be coarsened any more.");
 								if (noCoarserMeshProvided)
-									Utils::Warning("Cannot define a lower level because no coarser mesh has been provided and the degree cannot be lowered.");
+									Utils::Warning("Cannot define a lower level because no coarser mesh has been provided.");
 								break; // stop building levels
 							}
 						}
 						else
+							numberOfMeshes++;
+					}
+					else if (this->HP_CS == HP_CoarsStgy::H_then_P || this->HP_CS == HP_CoarsStgy::HP_then_P)
+					{
+						if (currentLevel->PolynomialDegree() > this->CoarsePolyDegree)
+							coarseningType = CoarseningType::P;
+						else
 						{
-							if (coarsestPossibleMeshReached)
-								Utils::Warning("Cannot define a lower level because the mesh cannot be coarsened any more.");
-							if (noCoarserMeshProvided)
-								Utils::Warning("Cannot define a lower level because no coarser mesh has been provided.");
+							Utils::Warning("Cannot define a lower level because the requested number of meshes is reached and the degree cannot be lowered.");
 							break; // stop building levels
 						}
 					}
 					else
-						numberOfMeshes++;
-				}
-				else if (this->HP_CS == HP_CoarsStgy::H_then_P || this->HP_CS == HP_CoarsStgy::HP_then_P)
-				{
-					if (currentLevel->PolynomialDegree() > this->CoarsePolyDegree)
-						coarseningType = CoarseningType::P;
-					else
 					{
-						Utils::Warning("Cannot define a lower level because the requested number of meshes is reached and the degree cannot be lowered.");
+						Utils::Warning("Cannot define a lower level because the requested number of meshes is reached.");
 						break; // stop building levels
 					}
 				}
-				else
+
+				if (coarseningType == CoarseningType::P && currentLevel->PolynomialDegree() == this->CoarsePolyDegree)
 				{
-					Utils::Warning("Cannot define a lower level because the requested number of meshes is reached.");
+					Utils::Warning("Cannot define a lower level because the degree cannot be lowered.");
 					break; // stop building levels
 				}
-			}
 
-			if (coarseningType == CoarseningType::P && currentLevel->PolynomialDegree() == this->CoarsePolyDegree)
-			{
-				Utils::Warning("Cannot define a lower level because the degree cannot be lowered.");
-				break; // stop building levels
-			}
-
-			int coarseDegree = -1;
-			int currentDegree = currentLevel->PolynomialDegree();
-			if (coarseningType == CoarseningType::P || coarseningType == CoarseningType::HP)
-			{
-				if (coarseningType == CoarseningType::P)
+				int coarseDegree = -1;
+				int currentDegree = currentLevel->PolynomialDegree();
+				if (coarseningType == CoarseningType::P || coarseningType == CoarseningType::HP)
 				{
-					if (this->P_CS == P_CoarsStgy::Minus1)
-						coarseDegree = currentDegree - 1;
-					else if (this->P_CS == P_CoarsStgy::Minus2)
-						coarseDegree = currentDegree - 2;
-					else if (this->P_CS == P_CoarsStgy::DivideBy2)
-						coarseDegree = currentDegree / 2;
-					else if (this->P_CS == P_CoarsStgy::DirectToLow)
-						coarseDegree = this->CoarsePolyDegree;
+					if (coarseningType == CoarseningType::P)
+					{
+						if (this->P_CS == P_CoarsStgy::Minus1)
+							coarseDegree = currentDegree - 1;
+						else if (this->P_CS == P_CoarsStgy::Minus2)
+							coarseDegree = currentDegree - 2;
+						else if (this->P_CS == P_CoarsStgy::DivideBy2)
+							coarseDegree = currentDegree / 2;
+						else if (this->P_CS == P_CoarsStgy::DirectToLow)
+							coarseDegree = this->CoarsePolyDegree;
+						else
+							assert(false);
+					}
 					else
-						assert(false);
+						coarseDegree = currentDegree - 1;
+
+					if (this->HP_CS == HP_CoarsStgy::P_then_HP)
+					{
+						int degreeWhenHPCoarseningMustStart = (this->NumberOfMeshes - 1) + this->CoarsePolyDegree;
+						coarseDegree = max(coarseDegree, degreeWhenHPCoarseningMustStart);
+					}
+					else
+						coarseDegree = max(coarseDegree, this->CoarsePolyDegree);
 				}
 				else
-					coarseDegree = currentDegree - 1;
+					coarseDegree = currentDegree;
 
-				if (this->HP_CS == HP_CoarsStgy::P_then_HP)
+				// Build coarse level
+				levelNumber++;
+				if (this->HP_CS != HP_CoarsStgy::H_only)
+					Utils::Log() << "\tCreation of level " << levelNumber << " (" << (coarseningType == CoarseningType::H ? "h" : (coarseningType == CoarseningType::P ? "p" : "hp")) << "-coarsening)" << endl;
+				Level* coarseLevel = CreateCoarseLevel(currentLevel, coarseningType, coarseDegree);
+				coarseLevel->ComesFrom = coarseningType;
+				coarseLevel->SetExportModule(this->Out);
+
+				// Smoothers on coarse level
+				int preSmoothingIterations = currentLevel->PreSmoother->Iterations();
+				int postSmoothingIterations = currentLevel->PostSmoother->Iterations();
+				if (CoarseLevelChangeSmoothingOperator == SmoothingChangeOperator::Add)
 				{
-					int degreeWhenHPCoarseningMustStart = (this->NumberOfMeshes - 1) + this->CoarsePolyDegree;
-					coarseDegree = max(coarseDegree, degreeWhenHPCoarseningMustStart);
+					preSmoothingIterations += CoarseLevelChangeSmoothingCoeff;
+					postSmoothingIterations += CoarseLevelChangeSmoothingCoeff;
+				}
+				else if (CoarseLevelChangeSmoothingOperator == SmoothingChangeOperator::Subtract)
+				{
+					preSmoothingIterations -= CoarseLevelChangeSmoothingCoeff;
+					postSmoothingIterations -= CoarseLevelChangeSmoothingCoeff;
+				}
+				else if (CoarseLevelChangeSmoothingOperator == SmoothingChangeOperator::Multiply)
+				{
+					preSmoothingIterations *= CoarseLevelChangeSmoothingCoeff;
+					postSmoothingIterations *= CoarseLevelChangeSmoothingCoeff;
 				}
 				else
-					coarseDegree = max(coarseDegree, this->CoarsePolyDegree);
+					assert(false);
+
+
+				int blockSize = this->HP_CS == HP_CoarsStgy::H_only ? BlockSizeForBlockSmoothers : coarseLevel->BlockSizeForBlockSmoothers();
+				coarseLevel->PreSmoother  = coarseLevel->CreateSmoother( PreSmoother,  preSmoothingIterations, blockSize, RelaxationParameter, L1Theta);
+				coarseLevel->PostSmoother = coarseLevel->CreateSmoother(PostSmoother, postSmoothingIterations, blockSize, RelaxationParameter, L1Theta);
+
+				coarseLevel->UseGalerkinOperator = UseGalerkinOperator;
+				coarseLevel->ExportComponents = ExportComponents;
+
+				/*// FCG if K-cycle
+				if (this->Cycle == CycleType::K)
+				{
+					FlexibleConjugateGradient* fcg = new FlexibleConjugateGradient();
+					coarseLevel->FCG = fcg;
+
+					Multigrid* mg = new Multigrid();
+					mg->_fineLevel = coarseLevel;
+					mg->DoNotCreateLevels = true;
+					mg->Cycle = this->Cycle;
+					mg->WLoops = this->WLoops;
+					fcg->Precond = SolverPreconditioner(mg);
+
+					fcg->ComputeExactSolution = false;
+					fcg->PrintIterationResults = false;
+					fcg->MaxIterations = 2;
+					fcg->StoppingCrit = StoppingCriteria::NormalizedResidual;
+					fcg->Tolerance = 0.25;
+				}*/
+
+				// Link between levels
+				currentLevel->CoarserLevel = coarseLevel;
+				coarseLevel->FinerLevel = currentLevel;
+
+				// Setup fine level
+				currentLevel->Setup();
+
+				operatorComplexity += currentLevel->OperatorNonZeros() / fineNNZ;
+				gridComplexity += currentLevel->NUnknowns() / fineNUnknowns;
+
+				currentLevel = coarseLevel;
+				if (currentLevel->Redistributed)
+					return;
 			}
-			else
-				coarseDegree = currentDegree;
-
-			// Build coarse level
-			levelNumber++;
-			if (this->HP_CS != HP_CoarsStgy::H_only)
-				Utils::Log() << "\tCreation of level " << levelNumber << " (" << (coarseningType == CoarseningType::H ? "h" : (coarseningType == CoarseningType::P ? "p" : "hp")) << "-coarsening)" << endl;
-			Level* coarseLevel = CreateCoarseLevel(currentLevel, coarseningType, coarseDegree);
-			coarseLevel->ComesFrom = coarseningType;
-			coarseLevel->SetExportModule(this->Out);
-
-			// Smoothers on coarse level
-			int preSmoothingIterations = currentLevel->PreSmoother->Iterations();
-			int postSmoothingIterations = currentLevel->PostSmoother->Iterations();
-			if (CoarseLevelChangeSmoothingOperator == SmoothingChangeOperator::Add)
-			{
-				preSmoothingIterations += CoarseLevelChangeSmoothingCoeff;
-				postSmoothingIterations += CoarseLevelChangeSmoothingCoeff;
-			}
-			else if (CoarseLevelChangeSmoothingOperator == SmoothingChangeOperator::Subtract)
-			{
-				preSmoothingIterations -= CoarseLevelChangeSmoothingCoeff;
-				postSmoothingIterations -= CoarseLevelChangeSmoothingCoeff;
-			}
-			else if (CoarseLevelChangeSmoothingOperator == SmoothingChangeOperator::Multiply)
-			{
-				preSmoothingIterations *= CoarseLevelChangeSmoothingCoeff;
-				postSmoothingIterations *= CoarseLevelChangeSmoothingCoeff;
-			}
-			else
-				assert(false);
-
-
-			int blockSize = this->HP_CS == HP_CoarsStgy::H_only ? BlockSizeForBlockSmoothers : coarseLevel->BlockSizeForBlockSmoothers();
-			coarseLevel->PreSmoother  = coarseLevel->CreateSmoother( PreSmoother,  preSmoothingIterations, blockSize, RelaxationParameter, L1Theta);
-			coarseLevel->PostSmoother = coarseLevel->CreateSmoother(PostSmoother, postSmoothingIterations, blockSize, RelaxationParameter, L1Theta);
-
-			coarseLevel->UseGalerkinOperator = UseGalerkinOperator;
-			coarseLevel->ExportComponents = ExportComponents;
-
-			/*// FCG if K-cycle
-			if (this->Cycle == CycleType::K)
-			{
-				FlexibleConjugateGradient* fcg = new FlexibleConjugateGradient();
-				coarseLevel->FCG = fcg;
-
-				Multigrid* mg = new Multigrid();
-				mg->_fineLevel = coarseLevel;
-				mg->DoNotCreateLevels = true;
-				mg->Cycle = this->Cycle;
-				mg->WLoops = this->WLoops;
-				fcg->Precond = SolverPreconditioner(mg);
-
-				fcg->ComputeExactSolution = false;
-				fcg->PrintIterationResults = false;
-				fcg->MaxIterations = 2;
-				fcg->StoppingCrit = StoppingCriteria::NormalizedResidual;
-				fcg->Tolerance = 0.25;
-			}*/
-
-			// Link between levels
-			currentLevel->CoarserLevel = coarseLevel;
-			coarseLevel->FinerLevel = currentLevel;
-
-			// Setup fine level
+		};
+		auto setupCoarsestLevel = [&]()
+		{
 			currentLevel->Setup();
-
 			operatorComplexity += currentLevel->OperatorNonZeros() / fineNNZ;
 			gridComplexity += currentLevel->NUnknowns() / fineNUnknowns;
+		};
 
-			currentLevel = coarseLevel;
+		createCoarseLevels();
+		if (currentLevel->Redistributed)
+		{
+			// The levels under the one gathered on the process 0 coarsened and set up there, as on one process (the flat
+			// passes, the smoothers, the coarse solver), with its reductions alone, until MatrixMaxSizeForCoarsestLevel
+			// (CoarseLevelNeeded()); the other processes stop at it. Its errors raised on all the processes, the levels
+			// counted on all (those of the process 0).
+			const Communicator& comm = this->Distributed->Comm();
+			CollectiveCheck(comm, [&]()
+			{
+				Communicator self;
+				CurrentCommunicator onThisProcess(self);
+				createCoarseLevels();
+				setupCoarsestLevel();
+			});
+			_nLevels = comm.Max(levelNumber + 1);
 		}
-
-		_nLevels = levelNumber + 1;
-		currentLevel->Setup();
-
-		operatorComplexity += currentLevel->OperatorNonZeros() / fineNNZ;
-		gridComplexity += currentLevel->NUnknowns() / fineNUnknowns;
+		else
+		{
+			_nLevels = levelNumber + 1;
+			setupCoarsestLevel();
+		}
 
 		this->InitializeCoarseSolver();
 		this->SetupCoarseSolver();
 
 		if (this->Cycle == CycleType::K && this->KCycleMinimumOperatorReduction > 0)
 		{
+			// Each level's bytes once (those of the levels on several processes: a sum over them), the next one's finer
+			// bytes: the levels under one gathered on the process 0 there only, without reductions
+			double finerBytes = this->_fineLevel->OperatorBytes();
 			for (Level* level = this->_fineLevel->CoarserLevel; level && !level->IsCoarsestLevel(); level = level->CoarserLevel)
 			{
-				double operatorReduction = level->FinerLevel->OperatorBytes() / level->OperatorBytes();
+				double bytes = level->OperatorBytes();
+				double operatorReduction = finerBytes / bytes;
+				finerBytes = bytes;
 				level->OneKCycleIteration = operatorReduction < this->KCycleMinimumOperatorReduction;
 				if (level->OneKCycleIteration)
 					Utils::Log() << "\tLevel " << level->Number << ": one iteration of the K-cycle (operator " << operatorReduction << " times smaller in bytes than the level " << level->FinerLevel->Number << "'s, less than " << this->KCycleMinimumOperatorReduction << ")" << endl;
@@ -424,8 +458,12 @@ protected:
 		Utils::Log() << "\t\tSetup coarse solver..." << endl;
 
 		Level* level = this->_fineLevel;
+		bool gathered = false; // a level gathered on the process 0: the coarsest there (on the others, that level)
 		while (level->CoarserLevel != nullptr)
+		{
 			level = level->CoarserLevel;
+			gathered = gathered || level->Redistributed;
+		}
 		SetupTimes::Scope phase(SetupTimes::CoarseSolver, level->Number);
 
 		if (level->IsDistributed())
@@ -438,7 +476,7 @@ protected:
 			}
 			this->CoarseSolver->Setup(*level->DistributedOperator);
 		}
-		else if (level->Redistributed)
+		else if (gathered)
 		{
 			// Gathered on the process 0: the coarse solver of one process there, its reductions on that process alone
 			// (the kernel of a singular matrix), its errors raised on all the processes
@@ -538,14 +576,18 @@ private:
 
 	bool CoarseLevelNeeded(Level* currentLevel, int levelNumber)
 	{
-		return CoarseLevelNeeded(currentLevel->NUnknowns(), currentLevel->PolynomialDegree(), levelNumber);
+		if (currentLevel->Redistributed && !this->Distributed->Comm().IsRoot()) // its coarser levels on the process 0 only
+			return false;
+		return CoarseLevelNeeded(currentLevel->NUnknowns(), currentLevel->PolynomialDegree(), levelNumber, currentLevel->IsDistributed());
 	}
 
-	// The same for the level levelNumber of nUnknowns rows (of all the processes) and of degree degree
-	bool CoarseLevelNeeded(GlobalNumber nUnknowns, int degree, int levelNumber)
+	// The same for the level levelNumber of nUnknowns rows (of all the processes) and of degree degree, on the processes
+	// of the solver (distributed: MinRowsPerProcess applies) or on one (a level gathered on the process 0, and those under
+	// it: MatrixMaxSizeForCoarsestLevel alone)
+	bool CoarseLevelNeeded(GlobalNumber nUnknowns, int degree, int levelNumber, bool distributed)
 	{
 		GlobalNumber maxSize = MatrixMaxSizeForCoarsestLevel;
-		if (this->Distributed)
+		if (this->Distributed && distributed)
 			maxSize = max(maxSize, (GlobalNumber)MinRowsPerProcess * this->Distributed->Comm().Size());
 		bool stillNeedToCoarsen = (_automaticNumberOfLevels && nUnknowns > maxSize) || (levelNumber < _nLevels - 1);
 		if (!stillNeedToCoarsen)
@@ -725,32 +767,8 @@ private:
 			// Residual equation Ae=r solved on the coarse grid //
 			//--------------------------------------------------//
 
-			// The compatibility condition of the coarser level, in double (under a level in single precision: below)
-			if constexpr (!single)
-			{
-				if (this->EnforceCompatibilityCondition)
-				{
-					level->CoarserLevel->EnforceCompatibilityCondition(rc);               result.AddWorkInFlops(level->CoarserLevel->EnforceCompatibilityConditionCost(rc));
-				}
-			}
-
-			// In the precision of the coarser level: double under a level in single precision if the coarser level is
-			// set up in double (the coarsest level: its solve, in CycleIn())
 			VectorOf<T>& ec = vectors.CoarseCorrection;
-			if (single && !level->CoarserLevel->IsCoarsestLevel() && !level->CoarserLevel->InSinglePrecision())
-			{
-				Vector& rcInDouble = vectors.CoarseResidualInDouble;
-				rcInDouble = rc.template cast<double>();
-				if (this->EnforceCompatibilityCondition)
-				{
-					level->CoarserLevel->EnforceCompatibilityCondition(rcInDouble);   result.AddWorkInFlops(level->CoarserLevel->EnforceCompatibilityConditionCost(rcInDouble));
-				}
-				Vector& ecInDouble = vectors.CoarseCorrectionInDouble;
-				CoarseCorrection<double>(level, rcInDouble, ecInDouble, result);
-				ec = ecInDouble.template cast<T>();
-			}
-			else
-				CoarseCorrection<T>(level, rc, ec, result);
+			CoarseCorrection<T>(level, rc, ec, result);
 
 			//------------------------//
 			// Coarse-grid correction //
@@ -835,8 +853,8 @@ private:
 		}
 	}
 
-	// The correction ec of the coarser level for the restricted residual rc of level (V, W: cycles from zero; K: the
-	// Krylov iterations of KrylovForKCycle()), in precision T, that of the coarser level
+	// The correction ec of the coarser level for the restricted residual rc of level, in precision T, that of level (see
+	// CoarseCorrectionOnTheSameProcesses()), on the process 0 if the coarser level is gathered there
 	template <typename T>
 	void CoarseCorrection(Level* level, VectorOf<T>& rc, VectorOf<T>& ec, IterationResult& result)
 	{
@@ -848,8 +866,8 @@ private:
 
 	// The coarser level gathered on the process 0 (Level::Redistributed): rc gathered there in rank order (the global
 	// numbering of the coarser level), its correction there, with the reductions of that process alone, and ec scattered
-	// back to the owners of its rows; the other processes wait. The gather and the scatter timed with the coarse solve of
-	// the coarser level.
+	// back to the owners of its rows; the other processes wait. The gather and the scatter timed as the coarse solve of the
+	// coarser level (whose cycles, if it is not the coarsest there, time their own phases).
 	template <typename T>
 	void GatheredCoarseCorrection(Level* level, VectorOf<T>& rc, VectorOf<T>& ec, IterationResult& result)
 	{
@@ -865,9 +883,44 @@ private:
 		});
 	}
 
-	// CoarseCorrection() with the coarser level on the processes of level
+	// CoarseCorrection() with the coarser level on the processes of rc (after the gather, on the process 0): the
+	// compatibility condition of the coarser level on rc, then its correction in its precision (CyclesOnTheCoarserLevel())
 	template <typename T>
 	void CoarseCorrectionOnTheSameProcesses(Level* level, VectorOf<T>& rc, VectorOf<T>& ec, IterationResult& result)
+	{
+		constexpr bool single = std::is_same_v<T, float>;
+		// The compatibility condition of the coarser level, in double (under a level in single precision: below)
+		if constexpr (!single)
+		{
+			if (this->EnforceCompatibilityCondition)
+			{
+				level->CoarserLevel->EnforceCompatibilityCondition(rc);               result.AddWorkInFlops(level->CoarserLevel->EnforceCompatibilityConditionCost(rc));
+			}
+		}
+
+		// In the precision of the coarser level: double under a level in single precision if the coarser level is set up
+		// in double (the coarsest level: its solve, in CycleIn())
+		if (single && !level->CoarserLevel->IsCoarsestLevel() && !level->CoarserLevel->InSinglePrecision())
+		{
+			Level::CycleVectors<T>& vectors = level->template CycleVectorsOf<T>();
+			Vector& rcInDouble = vectors.CoarseResidualInDouble;
+			rcInDouble = rc.template cast<double>();
+			if (this->EnforceCompatibilityCondition)
+			{
+				level->CoarserLevel->EnforceCompatibilityCondition(rcInDouble);       result.AddWorkInFlops(level->CoarserLevel->EnforceCompatibilityConditionCost(rcInDouble));
+			}
+			Vector& ecInDouble = vectors.CoarseCorrectionInDouble;
+			CyclesOnTheCoarserLevel<double>(level, rcInDouble, ecInDouble, result);
+			ec = ecInDouble.template cast<T>();
+		}
+		else
+			CyclesOnTheCoarserLevel<T>(level, rc, ec, result);
+	}
+
+	// The correction ec of the coarser level for rc, in precision T, that of the coarser level: V, W: cycles from zero;
+	// K: the Krylov iterations of KrylovForKCycle()
+	template <typename T>
+	void CyclesOnTheCoarserLevel(Level* level, VectorOf<T>& rc, VectorOf<T>& ec, IterationResult& result)
 	{
 		if (this->Cycle == CycleType::V || this->Cycle == CycleType::W)
 		{

@@ -42,8 +42,9 @@ public:
 	// never.
 	function<bool(GlobalNumber nUnknowns)> RedistributeCoarseLevel;
 	// Gathered on the process 0 by the finer level (Multigrid::RedistributeCoarseLevels): its operator there only, a
-	// level of one process (IsDistributed() false) in the global numbering of the coarse vectors of the finer level;
-	// none on the other processes. The coarsest level.
+	// level of one process (IsDistributed() false) in the global numbering of the coarse vectors of the finer level,
+	// coarsened further there as on one process if it is too large; none on the other processes, whose coarsest level
+	// it is.
 	bool Redistributed = false;
 private:
 	SparseMatrix _galerkinOperator;

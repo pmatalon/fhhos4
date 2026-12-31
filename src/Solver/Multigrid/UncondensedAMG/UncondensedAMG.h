@@ -1,5 +1,6 @@
 #pragma once
 #include <mutex>
+#include <optional>
 #include "UncondensedLevel.h"
 #include "../../../Utils/PolynomialSpaceDimension.h"
 #include "../Multigrid.h"
@@ -330,9 +331,14 @@ public:
 		singular->SetKernel(coarsest.FaceInterpOfOne, coarsest.FaceBlockSize(), coarsest.VectorComponents, inGivenBases ? Functions() : nullptr, FaceNearNullSpaceDoFs());
 
 		// The kernels of the levels in double between the finest and the coarsest, as the coarsest's (the levels in single
-		// precision have none: their right-hand sides come from the finest, projected by ExecuteOneIteration())
+		// precision have none: their right-hand sides come from the finest, projected by ExecuteOneIteration()). From a
+		// level gathered on the process 0 (reached there only: the coarsest on the others), normalized on it alone.
+		Communicator self;
+		optional<CurrentCommunicator> onThisProcess;
 		for (Level* l = this->_fineLevel->CoarserLevel; l && !l->IsCoarsestLevel(); l = l->CoarserLevel)
 		{
+			if (l->Redistributed)
+				onThisProcess.emplace(self);
 			UncondensedLevel& uncondensed = dynamic_cast<UncondensedLevel&>(*l);
 			if (!l->InSinglePrecision())
 				uncondensed.Kernel = SingularSolver::Kernel(uncondensed.FaceInterpOfOne, uncondensed.FaceBlockSize(), l->OperatorMatrix->rows(), uncondensed.VectorComponents, l->PolynomialDegree() > 0 ? Functions() : nullptr, FaceNearNullSpaceDoFs());
