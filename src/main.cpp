@@ -382,6 +382,13 @@ void print_usage() {
 	cout << "      coarsest matrix on each, each gathering the rows of a group of consecutive processes (0: on all the" << endl;
 	cout << "      processes). Default: 20000 (one process up to 20000 rows)." << endl;
 	cout << endl;
+	cout << "-redistribute-coarse-levels {0|1}" << endl;
+	cout << "      On several processes (U-AMG), 1: the level that would be the coarsest (-coarse-size, -min-rows-per-proc), if an" << endl;
+	cout << "      h-level, is gathered on the process 0, and that process coarsens it alone down to -coarse-size rows (the" << endl;
+	cout << "      coarse solver of one process: -coarse-solver-max-rows-per-proc unused); at each visit of that level, the other" << endl;
+	cout << "      processes send it their residual and wait for its correction. The same iterations with the K-cycle (+0-1), more" << endl;
+	cout << "      with the V-cycle (the gathered level's exact solve becomes a cycle over the levels under it). Default: 0." << endl;
+	cout << endl;
 	cout << "-g {0|1}" << endl;
 	cout << "      Coarse grid operator for the multigrid." << endl;
 	cout << "              0    - discretized operator (default)" << endl;
@@ -860,6 +867,7 @@ int Run(int argc, char* argv[])
 		OPT_CoarseMatrixSize,
 		OPT_MinRowsPerProcess,
 		OPT_CoarseSolverMaxRowsPerProcess,
+		OPT_RedistributeCoarseLevels,
 		OPT_Smoothers,
 		OPT_HP_CS,
 		OPT_H_CS,
@@ -973,6 +981,7 @@ int Run(int argc, char* argv[])
 		 { "coarse-size", required_argument, NULL, OPT_CoarseMatrixSize },
 		 { "min-rows-per-proc", required_argument, NULL, OPT_MinRowsPerProcess },
 		 { "coarse-solver-max-rows-per-proc", required_argument, NULL, OPT_CoarseSolverMaxRowsPerProcess },
+		 { "redistribute-coarse-levels", required_argument, NULL, OPT_RedistributeCoarseLevels },
 		 { "smoothers", required_argument, NULL, OPT_Smoothers },
 		 { "hp-cs", required_argument, NULL, OPT_HP_CS },
 		 { "cs", required_argument, NULL, OPT_H_CS },
@@ -1495,6 +1504,9 @@ int Run(int argc, char* argv[])
 				break;
 			case OPT_CoarseSolverMaxRowsPerProcess:
 				args.Solver.CoarseSolverMaxRowsPerProcess = atoi(optarg);
+				break;
+			case OPT_RedistributeCoarseLevels:
+				args.Solver.MG.RedistributeCoarseLevels = atoi(optarg);
 				break;
 			case 'w': 
 				wLoops = atoi(optarg);

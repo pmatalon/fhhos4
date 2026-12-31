@@ -140,6 +140,12 @@ The reproducibility of the solution that the solver guarantees, the same solutio
 fixed number of processes: none, for a fixed number of threads per process, or whatever the number of threads
 (ADR-0024).
 
+**Redistribution** (of the coarse levels):
+On several processes, a level moved onto fewer processes, which go on coarsening it while the others wait at each
+visit: today onto the process of rank 0 alone (`RedistributeCoarseLevels`, ADR-0026). Reisner et al.'s "coarse-grid
+redistribution".
+_Avoid_: agglomeration (the cells' agglomeration of the coarsening)
+
 **Owner**:
 The process that holds a face's row in a distributed system: the smaller rank among its cells' processes.
 

@@ -2,9 +2,10 @@
 # system of test_module.py distributed by rows, through mpi4py, against SciPy's direct solver on the whole system. The
 # cells of each process: horizontal strips; each face owned by the process of the smaller rank of its cells; the cells
 # and faces renumbered in rank order; the ghost faces (and cells of A_FT) of each process numbered in reverse order (any
-# order). Also with the process of rank 0 empty, non-symmetric, and the blocks of each process in two parts (as PETSc
-# stores them) merged by MergeOffDiag() (the ghosts in increasing order). The condensed system
-# (CondenseRHS(), Solve(b, x), SolveCellUnknowns(), ApplyCondensedMatrix()) too.
+# order). Also with the process of rank 0 empty, non-symmetric, the coarse levels on the process of rank 0
+# (RedistributeCoarseLevels), and the blocks of each process in two parts (as PETSc stores them) merged by MergeOffDiag()
+# (the ghosts in increasing order). The condensed system (CondenseRHS(), Solve(b, x), SolveCellUnknowns(),
+# ApplyCondensedMatrix()) too.
 # Skipped (exit code 77) if the module is compiled without MPI, or without mpi4py.
 import os
 import sys
@@ -33,7 +34,7 @@ def Renumbering(ranks, nRanks):
     return renumbering
 
 
-def DistributedSystem(emptyRank0, asymmetry=0.0, merge=False):
+def DistributedSystem(emptyRank0, asymmetry=0.0, merge=False, redistribute=False):
     comm = MPI.COMM_WORLD
     rank, P = comm.Get_rank(), comm.Get_size()
     n = 48
@@ -108,6 +109,7 @@ def DistributedSystem(emptyRank0, asymmetry=0.0, merge=False):
     solver.FaceDegree = 0
     solver.CellDegree = 0
     solver.Tolerance = 1e-10
+    solver.RedistributeCoarseLevels = redistribute
     localA_TT = A_TT[ownCells][:, ownCells].tocsr()
     localA_TT.sort_indices()
     if asymmetry == 0:
@@ -166,6 +168,13 @@ def test_nonsymmetric_system():
     """SetupNonSym(): A_FT with the ghost cells of its rows (cellGhostGlobalNumbers)"""
     DistributedSystem(emptyRank0=False, asymmetry=0.3)
     DistributedSystem(emptyRank0=True, asymmetry=0.3)
+
+
+def test_redistribute_coarse_levels():
+    """RedistributeCoarseLevels: the coarse levels on the process of rank 0"""
+    for asymmetry in (0.0, 0.3):
+        DistributedSystem(emptyRank0=False, asymmetry=asymmetry, redistribute=True)
+        DistributedSystem(emptyRank0=True, asymmetry=asymmetry, redistribute=True)
 
 
 def test_merge_off_diag_helpers():

@@ -28,3 +28,12 @@ matrix measured (12k rows). The decision's point holds: no copy of the matrix on
 spreads over more processes. The trade-off: each solve gathers the right-hand side on the roots and scatters the
 solution, whose cost grows with the processes of a group (measured up to 128). In the reproducible modes the coarse
 matrix is still gathered on the process 0 and factorized by Eigen, now close to the default (MUMPS on one process).
+
+## Amended 2026-12-31: the coarse levels on the process 0
+
+With `RedistributeCoarseLevels` (program `-redistribute-coarse-levels`, off by default; ADR-0026), the level that would
+be the coarsest is gathered on the process 0, which coarsens it alone and solves its coarsest level there with the
+coarse solver of one process (Eigen's, or MUMPS on that process with `CoarseSolver::MUMPS`): MUMPS on several
+processes and `CoarseSolverMaxRowsPerProcess` are not used. The coarsest matrix that grows with the processes is no
+longer factorized, but the process 0 receives `MinRowsPerProcess` rows per process: the serial step this decision
+avoided, now opt-in, whose cost the cluster measures before it becomes a default. Off, this decision holds.

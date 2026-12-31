@@ -543,6 +543,7 @@ NB_MODULE(fhhos4, m)
 #if FHHOS4_MPI
 		.def_rw("MinRowsPerProcess", &fhhos4::Solver::MinRowsPerProcess)
 		.def_rw("CoarseSolverMaxRowsPerProcess", &fhhos4::Solver::CoarseSolverMaxRowsPerProcess)
+		.def_rw("RedistributeCoarseLevels", &fhhos4::Solver::RedistributeCoarseLevels)
 #endif
 		.def_rw("CoarseSolver", &fhhos4::Solver::CoarseSolver)
 		.def_rw("MixedPrecision", &fhhos4::Solver::MixedPrecision)

@@ -175,6 +175,7 @@ TEST(UAMGLibraryProgram, LibraryDefaults)
 #if FHHOS4_MPI
 	EXPECT_EQ(s.MinRowsPerProcess, defaults.MinRowsPerProcess);
 	EXPECT_EQ(s.CoarseSolverMaxRowsPerProcess, defaults.CoarseSolverMaxRowsPerProcess);
+	EXPECT_EQ(s.RedistributeCoarseLevels, defaults.RedistributeCoarseLevels);
 #endif
 	EXPECT_EQ(s.CoarseSolver, defaults.CoarseSolver);
 	EXPECT_EQ(s.MixedPrecision, defaults.MixedPrecision);

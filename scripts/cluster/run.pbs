@@ -9,7 +9,8 @@
 # node's memory bandwidth, threads against processes on the large cases, the NUMA placement; on several nodes
 # (select=<nodes>:..., place=scatter), MPI across them, over UCX and over TCP; code_aster's HHO elasticity with fhhos4
 # against HPDDM (the steps aster_*, not in the default STEPS: their section below); the scaling curves of k = 0, 1, 2
-# (the steps premesh, omp, net, weak, strongnodes, crash, hybrid, coarsesweep, tcp, aster_scale: their section below). Writes the logs in
+# (the steps premesh, omp, net, weak, strongnodes, crash, hybrid, coarsesweep, redistribute, tcp, aster_scale: their
+# section below). Writes the logs in
 # <base>/results/<name>-<job>/ (a few MB; scripts/cluster/collect.sh archives them to bring back). Deletes nothing: the
 # env, the builds and the meshes stay in <base> for the next jobs (each step reuses what is there).
 #
@@ -567,6 +568,24 @@ step_coarsesweep() {
 			n=$(nweak $(n0_of $k) $p)
 			for r in 1000 2500 5000; do
 				scale coarsesweep/k${k}_p${p}_n${n}_R$r "" "$p,1" $CUBE -k $k -n $n -coarse-solver-max-rows-per-proc $r
+			done
+		done
+	done
+}
+# The coarse levels on the process 0 (-redistribute-coarse-levels 1, ADR-0026) on the points of step coarsesweep, k = 1,
+# 0, 2: -min-rows-per-proc M = 50, 20, 10, where the level is gathered (the rows the process 0 receives and coarsens on
+# one core); against the switch off at M = 20, 10 with MUMPS on ceil(N_c / 1000) processes (M = 50 off: steps weak and
+# coarsesweep). The logs' tables: the visits of the levels of the process 0 and their times.
+step_redistribute() {
+	local k p n m
+	for k in 1 0 2; do
+		for p in $(points $((TOTAL / 4))); do
+			n=$(nweak $(n0_of $k) $p)
+			for m in 50 20 10; do
+				scale redistribute/k${k}_p${p}_n${n}_M$m "" "$p,1" $CUBE -k $k -n $n -min-rows-per-proc $m -redistribute-coarse-levels 1
+			done
+			for m in 20 10; do
+				scale redistribute/k${k}_p${p}_n${n}_M${m}_off "" "$p,1" $CUBE -k $k -n $n -min-rows-per-proc $m -coarse-solver-max-rows-per-proc 1000
 			done
 		done
 	done

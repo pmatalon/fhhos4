@@ -630,6 +630,7 @@ namespace fhhos4
 #if FHHOS4_MPI
 			mg.MinRowsPerProcess = s.MinRowsPerProcess;
 			args.Solver.CoarseSolverMaxRowsPerProcess = s.CoarseSolverMaxRowsPerProcess;
+			mg.RedistributeCoarseLevels = s.RedistributeCoarseLevels;
 #endif
 			mg.CoarseSolverCode = LibraryParameters::ProgramCoarseSolver(CoarseSolver, Symmetric);
 			mg.UAMGMixedPrecision = s.MixedPrecision;

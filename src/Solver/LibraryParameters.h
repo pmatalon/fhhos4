@@ -258,6 +258,8 @@ public:
 			s.MinRowsPerProcess = mg.MinRowsPerProcess;
 		if (fromProgram("coarse-solver-max-rows-per-proc"))
 			s.CoarseSolverMaxRowsPerProcess = args.Solver.CoarseSolverMaxRowsPerProcess;
+		if (fromProgram("redistribute-coarse-levels"))
+			s.RedistributeCoarseLevels = mg.RedistributeCoarseLevels;
 #endif
 		if (fromProgram("coarse-solver"))
 			s.CoarseSolver = LibraryCoarseSolver(mg.CoarseSolverCode);

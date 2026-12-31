@@ -585,6 +585,42 @@ TEST(DistributedLibrary, MinRowsPerProcess)
 	EXPECT_EQ(levels(1000, (int)system.Faces->GlobalSize), 1);
 }
 
+// RedistributeCoarseLevels on P processes: the first level under MinRowsPerProcess (half the faces per process: the
+// second level) gathered on the process 0, which coarsens it down to CoarseMatrixMaxRows: more levels than without,
+// the same number on all the processes, and with the K-cycle (the default) the iterations of the coarse solve on the
+// processes, +0-1
+TEST(DistributedLibrary, RedistributeCoarseLevels)
+{
+	if (World().Size() == 1)
+		GTEST_SKIP() << "several processes";
+	int n = 60;
+	CartesianHybridSystem global(n, 0);
+	PartitionedSystem system(global, n, PartitionShape::Blocks, World());
+	fhhos4::SparseMatrix A_TT = system.A_TT, A_TF = system.A_TF.LocalColumns();
+	fhhos4::SparseMatrix A_FF = DistributedMatrix::RenumberColumns(SparseMatrix(system.Global.A_FF.middleRows(system.Faces->Begin, system.Faces->NOwned)), [&](BigNumber f) { return system.A_TF.ColMap->Local(f); }, system.A_TF.ColMap->NLocal(), 1);
+	vector<int64_t> ghosts(system.A_TF.ColMap->Ghosts.begin(), system.A_TF.ColMap->Ghosts.end());
+	Vector cellOnes = Vector::Ones(system.Cells->NOwned), faceOnes = Vector::Ones(system.Faces->NOwned);
+	Vector b_T = Vector::LinSpaced(system.Cells->NOwned, 1, 2), b_F = Vector::Zero(system.Faces->NOwned);
+	int levels[2], iterations[2];
+	for (bool redistribute : { false, true })
+	{
+		fhhos4::Solver solver = CartesianSolver(World().Comm());
+		solver.CoarseMatrixMaxRows = 200;
+		solver.MinRowsPerProcess = (int)(system.Faces->GlobalSize / (2 * World().Size()));
+		solver.RedistributeCoarseLevels = redistribute;
+		solver.SetupSym(A_TT, A_TF, A_FF, cellOnes, faceOnes, ghosts);
+		Vector x_T(system.Cells->NOwned), x_F = Vector::Zero(system.Faces->NOwned);
+		fhhos4::Result result = solver.Solve(b_T, b_F, x_T, x_F);
+		EXPECT_TRUE(result.Converged) << redistribute;
+		levels[redistribute] = solver.NumberOfLevels();
+		iterations[redistribute] = result.Iterations;
+		EXPECT_EQ(World().Min(levels[redistribute]), World().Max(levels[redistribute])) << redistribute;
+	}
+	EXPECT_EQ(levels[false], 2);
+	EXPECT_GT(levels[true], 2);
+	EXPECT_LE(iterations[true], iterations[false] + 1);
+}
+
 // CoarseSolverMaxRowsPerProcess: MUMPS on one process by default here (fewer than 1000 coarse rows), on all with 0 or
 // 1, with the same solution up to the rounding; a negative value refused
 TEST(DistributedLibrary, CoarseSolverMaxRowsPerProcess)

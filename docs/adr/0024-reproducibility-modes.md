@@ -29,6 +29,11 @@ that doesn't scale to thousands of processes, the reason ADR-0021 chose MUMPS. A
 stays true for `None`. The matrix is gathered in rank order, its rows in global numbering, so that it doesn't depend
 on the order in which the messages arrive.
 
+With `RedistributeCoarseLevels` (ADR-0026) the strict modes need nothing more for the coarse levels: their level is
+gathered on the process 0 in rank order, renumbered there deterministically, and coarsened and solved there by the code
+of one process. The coarse solve gathered on the process 0 of the strict modes is its case where the gathered level stays the
+coarsest: the same solutions bit for bit (singular matrices: to 1e-14, the kernel's dot products summed on one process).
+
 Not covered, documented: MPI's reductions (`MPI_Allreduce`), deterministic in practice but not by the MPI standard;
 the program's OpenMP `reduction(+)` on doubles outside the solve (the L2 errors, the full Neumann compatibility check).
 
