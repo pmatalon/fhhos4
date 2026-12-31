@@ -2135,6 +2135,105 @@ off, the distributed coarsening stops at a level of 10-58k rows, factorized by M
   (2026-12-30 above): the gather from 1024 processes, the wait of the other ranks and the visits on rank 0 are to measure
   there (issue 03).
 
+2026-12-31, the round of the library's defaults (PBS jobs 3240742, 3240743, 3240744,
+`~/code/fhhos4-cluster/results/3240742-3240743-3240744`; figures `~/code/fhhos4-cluster/plots/3240742-3240743-3240744`,
+`scripts/perf/plot_curves.py`): one tree `v1.6.0-28-g140f0042-diag` (the commit and diagnostics:
+`diag-v1.6.0-28-g140f0042.patch` there). Cube-tet, `-s fcglibuamg -uamg-library-defaults` (mixed precision, the
+harmonic extension, `KCycleMinimumOperatorReduction` 2: the times don't compare with 2026-12-30's), whole nodes of 128
+cores, one process per core, best of 2, elapsed setup / solve (s), iterations. Ratios are times / times of the reference
+named (x0.5: twice faster). Job 1: one node `par` (be-par148, idle at the start), 1 h 01 of 2 h 30, 45.6 GB. Jobs 2 and
+3: the same 8 nodes, 6 `par` (be-par148, 152, 153, 154, 157, 158) and 2 `seq` (be-seq033, 035), one after the other
+(PBS started job 3 when job 2 ended, both submitted to start after job 1); job 2 2 h 26 of 4 h, 2.3 TB; job 3 3 h 11 of
+4 h, at its memory limit (8 x 512 GB).
+- **The nodes**: the `seq` nodes have `par`'s processor (2x EPYC 9534, 128 cores) and 1.5 TB of memory (768 GB on
+  `par`): the curves over several nodes are on one processor type.
+- **The network**: UCX hung again in MUMPS's setup (the probe, k=0 n=16 on 1024 processes, MUMPS on 3 of them; killed
+  after 180 s); OFI's verbs kept, as on 2026-12-30.
+- **A 32-bit overflow at 1024 processes, k = 1, 2**: `Level::OperatorNonZeros()` returns `BigNumber` (32 bits in the
+  default build), and level 0's non-zeros exceed 2^31 (2.34e9 at k=1 n=161, 4.00e9 at k=2 n=121). The operator
+  complexity printed 0.758 and 0.326, and the K-cycle rule read level 1 as "-7.5 / -2.7 times smaller" than level 0:
+  one iteration of the K-cycle at level 1 instead of two. The 1024-process points of k = 1, 2 (`weak`, `hybrid`,
+  `coarsesweep`) ran that weaker cycle: 32 / 37 iterations against 30 / 35 at 512. Every other run is below 2^31.
+  Fixed the same day (`GlobalNumber`).
+- **MPI weak scaling** (n = 16 P^(1/3) at k = 0, 1; 12 P^(1/3) at k = 2):
+
+  | k | 1 | 8 | 32 | 128 (1 node) | 256 | 512 | 1024 |
+  |---|---|---|---|---|---|---|---|
+  | 0 | 0.088 / 0.078, 23 | 0.146 / 0.178, 25 | 0.193 / 0.275, 27 | 0.317 / 0.511, 29 | 0.708 / 0.735, 28 | 1.566 / 1.414, 29 | failed (MUMPS) |
+  | 1 | 0.215 / 0.391, 26 | 0.302 / 0.719, 27 | 0.363 / 0.923, 28 | 0.511 / 1.216, 30 | 0.883 / 1.470, 30 | 1.695 / 2.226, 30 | 2.512 / 2.937, 32 (overflow) |
+  | 2 | 0.215 / 0.548, 31 | 0.307 / 1.074, 33 | 0.347 / 1.235, 34 | 0.444 / 1.407, 34 | 0.787 / 1.693, 35 | 1.324 / 2.010, 35 | 2.446 / 2.886, 37 (overflow) |
+
+  Within the node the times grow slowly from 8 processes; the steps from 256 on are the coarsest level's (below).
+- **The coarsest factorization off the node**: rank 0's "Factorization (coarsest level)" (one MUMPS process, the gather
+  of the rows from all the processes included) takes 0.01-0.03 s on 128 processes (1.7-4.2k rows), then 0.17-0.35 s on
+  256, 0.54-0.88 s on 512, 1.22-1.48 s on 1024, whatever the rows (7.0k-14.1k in `strongnodes`): ~1.2-1.4 ms per process
+  outside rank 0's node (128 x 8 on 8 nodes: 0.14 s for its 112 such processes, the same rate). Hypothesis: the first
+  message of each remote process to rank 0 opens their connection (OFI's verbs connect lazily), once per process: in
+  code_aster's runs at 1024 (Code_Aster, "Against HPDDM on the cluster, scaling"), fhhos4's second setup in the same
+  processes 1.77 s against 2.42. With groups (R < rows: each root gathers from consecutive processes, on its node), k=1
+  on 256 at R = 1000: 0.045 s against 0.244.
+- **The crash of k=0 on 1024** (MUMPS on 2 processes, 28393 rows with the program's values, 36174 with the library's):
+  in MUMPS's factorization, never its analysis (METIS 0.34 s, or AMD: both pass), and not the same failure on the same
+  input: `INFOG(1)` = -40 (a non-positive pivot in the root front, factorized by ScaLAPACK: pivot 1907, 1489; the
+  smallest pivot outside the root 5.3e-7) or signal 11 in `dmumps_arrow_try_treat_recv_buf_` (the distribution of the
+  matrix's entries to the fronts, `dmumps_fac_dist_arrowheads_omp_`, on rank 0 or 512: MUMPS's two processes). On all the
+  processes (R = 0): `INFOG(1)` = -9, then signal 11 in `MPI_Unpack()` within `dmumps_process_node_`. The same matrix
+  factorizes on 1 process (2026-12-30) and on 7 to 37 (R = 1000-5000, both rounds), and k=1's 33k rows and k=0's 8.8k
+  pass on 2: not the matrix. Received data corrupted, by MUMPS on 2 processes or by the transport (Next ideas).
+- **The coarse solve's processes** (`CoarseSolverMaxRowsPerProcess` R, MUMPS on ceil(rows / R) processes; 20000, the
+  default, is `weak`'s run):
+
+  | P, k (coarsest rows) | R = 20000 | 5000 | 2500 | 1000 |
+  |---|---|---|---|---|
+  | 256, k=0 (8835) | 0.708 / 0.735 | 0.544 / 0.646 | 0.522 / 0.600 | 0.591 / 0.580 |
+  | 256, k=1 (7772) | 0.883 / 1.470 | 0.738 / 1.347 | 0.706 / 1.425 | 0.701 / 1.359 |
+  | 256, k=2 (3496) | 0.787 / 1.693 | 0.775 / 1.666 | 0.623 / 1.772 | 0.621 / 1.600 |
+  | 512, k=0 (17461) | 1.566 / 1.414 | 0.961 / 0.752 | 1.084 / 0.764 | 1.046 / 0.806 |
+  | 512, k=1 (15882) | 1.695 / 2.226 | 1.128 / 1.670 | 1.266 / 1.573 | 1.149 / 1.554 |
+  | 512, k=2 (7480) | 1.324 / 2.010 | 0.996 / 1.874 | 1.036 / 1.810 | 0.831 / 1.874 |
+  | 1024, k=0 (36174) | failed | 1.691 / 1.145 | 1.837 / 1.088 | 1.891 / 1.028 |
+  | 1024, k=1 (33008), overflow | 2.512 / 2.937 | 2.273 / 2.311 | 2.015 / 1.873 | 2.004 / 1.905 |
+  | 1024, k=2 (15431), overflow | 2.446 / 2.886 | 1.394 / 1.975 | 1.550 / 2.101 | 1.161 / 2.176 |
+
+  R = 1000 against the default at every point: setup x0.47-0.83, solve x0.57-0.95; 1000, 2500 and 5000 within ~15% of
+  each other. One node (P <= 128) not measured with R = 1000.
+- **MPI strong scaling** (32 to 1024 processes): k=1 n=102 (28.8M unknowns) 3.29 / 10.47, 1.77 / 5.18, 0.93 / 2.38,
+  0.89 / 1.52, 1.10 / 1.07, 1.82 / 0.90 (the solve 11.6 times faster on 32 times the cores); k=0 n=102 1.67 / 2.31,
+  0.88 / 1.21, 0.54 / 0.72, 0.72 / 0.74, 1.06 / 0.65, 1.74 / 0.60; k=2 n=60 (64 to 1024) 0.78 / 2.75, 0.44 / 1.36,
+  0.70 / 1.17, 1.01 / 0.94, 1.83 / 1.03. The setup's minimum on one node (128): beyond, the coarsest factorization
+  above, 68% of the setup at 1024.
+- **MPI x OpenMP** (P / 8 processes of 8 threads, against `weak`'s P x 1):
+
+  | Cores | k=0 | k=1 | k=2 |
+  |---|---|---|---|
+  | 128 (16 x 8) | 0.292 / 0.485 (0.317 / 0.511) | 0.559 / 1.168 (0.511 / 1.216) | 0.460 / 1.379 (0.444 / 1.407) |
+  | 256 (32 x 8) | 0.407 / 0.549 (0.708 / 0.735) | 0.675 / 1.310 (0.883 / 1.470) | 0.535 / 1.545 (0.787 / 1.693) |
+  | 512 (64 x 8) | 0.503 / 0.612 (1.566 / 1.414) | 0.798 / 1.388 (1.695 / 2.226) | 0.620 / 1.714 (1.324 / 2.010) |
+  | 1024 (128 x 8), overflow at k >= 1 | 0.727 / 0.819 (failed) | 1.178 / 1.741 (2.512 / 2.937) | 0.807 / 1.857 (2.446 / 2.886) |
+
+  On one node the same; from 2 nodes the hybrid's setup x0.32-0.76, solve x0.43-0.91 of pure MPI's.
+- **OpenMP on one node** (`omp`: one process, the threads bound, the solver on t threads, the rest of the program on
+  128). Strong, t = 1 / 64 / 128: k=0 n=64 8.34 / 8.20, 0.68 / 0.74, 0.84 / 1.26; k=1 n=51 8.83 / 24.46, 0.62 / 1.50
+  (14.2 and 16.3 times faster), 0.76 / 2.12; k=2 n=40 9.69 / 39.62, 0.61 / 2.25, 0.65 / 2.39: 128 threads slower than
+  64, as 96 on 2026-12-30. Weak (n = 16 t^(1/3)), t = 1 / 8 / 64 / 128: k=1 0.217 / 0.386, 0.382 / 0.735, 1.148 / 3.004,
+  4.033 / 10.78. From 64 to 128 threads the work doubles and the times x3.5: the condensation 0.30 -> 1.69 s, the
+  smoothing 1.32 -> 5.75 s; on the same 128 cores, 128 processes 0.511 / 1.216 (OpenMP's setup x7.9, solve x8.9 of
+  theirs). On 8 cores (one CCD) the solves equal (0.735 / 0.719 on 8 processes), the setup x1.26. The second processor's
+  threads: NUMA (Next ideas, "The NUMA follow-ups"). n=81 on 128 threads ran (`Parallelism::Chunk()`'s overflow fixed on
+  2026-12-30). The assembly on t threads (`assembly_on_t`) against on 128: k=0 n=64 t=1 8.15 / 8.13 against 8.34 / 8.20,
+  t=8 1.61 / 1.51 against 1.62 / 1.50; k=1 n=51 t=8 1.66 / 3.52 against 1.55 / 3.58: within 7%.
+- **Memory bandwidth** (`memory`, be-par148): the threads bound, the pages placed by all, stream 9.8 GB/s on 1 thread,
+  48 on 8 (one CCD), 221 on 64 (one processor), 553 on 128 (410 unbound); the pages placed by one thread, 77-88 GB/s
+  whatever the threads (one NUMA node's).
+- **The setup's "Others"** (the diagnostics): at the library's defaults, "Others" 0.03-0.10 s (2-5% of the setup) from
+  256 to 1024 processes; the largest diagnostic phase, the rest of each level's setup, 0.05-0.16 s (3-9%); the others
+  under 2% (not printed). 2026-12-30's 0.72 s at 1024 (the program's values) is not seen at these defaults.
+- The walltime: job 1 1 h 01 (estimated 1 h 15): `build` 2.7 min, `mpi` 6 min (the partition of n=16 into 128 parts),
+  `aster_build` 1.7 min, `omp` 50 min. Job 2 2 h 26 (estimated 2 h 35): `net` 3.3 min (the UCX probe's 3 min timeout),
+  `weak` 46 min, `strongnodes` 27 min, `crash` 2 min, `hybrid` 22 min, `coarsesweep` 46 min. Job 3 3 h 11 (estimated
+  1 h 20): `aster_probe` 4 min, `aster_scale` 3 h 08, of which code_aster's meshes 2 h 50 (82M 72 min, 10.3M on 256
+  processes 35 and 37 min). The round: 6 h 40 instead of ~4 h 10, jobs 2 and 3 one after the other.
+
 **The reproducibility modes** (2026-11-26, ADR-0024): the cost of `-reproducibility on-any-nthreads` against `none`
 (the default), within the memory caps, plugged in, best of 2, elapsed setup / solve (s). Ratios are times with / times
 without (x0.5: twice faster). Scripts and logs: `build/bench_repro/` (`run.sh`), `build-mpi/bench_repro_mpi/`.
@@ -2600,9 +2699,9 @@ fewer bytes read, not more parallelism.
   MultiplyInto()` there instead (bit for bit), and the micro-benchmark of Eigen's product against it on the cluster's 32
   threads, to find why.
 - **The coarse solve on more MUMPS processes** — the default since 2026-12-26 (`CoarseSolverMaxRowsPerProcess` = 20000,
-  Done) rests on coarse matrices of at most 12k rows over TCP. Next round: the same sweep over UCX on InfiniBand (now
-  seen by UCX) and larger N_c (8 nodes, `-min-rows-per-proc`), to find where a second MUMPS process pays and set the
-  default from it.
+  Done) rests on coarse matrices of at most 12k rows over TCP. Measured over InfiniBand on 2026-12-31 (`coarsesweep`,
+  "Distributed memory (MPI)"): R = 1000 against 20000 at every point of 256-1024 processes, setup x0.47-0.83, solve
+  x0.57-0.95; one node not measured (the round of 2026-12-30/31's question 5).
 - **Code_Aster against HPDDM on several nodes** — answered by the round of 2026-12-29 (job 3239055; Code_Aster,
   "Against HPDDM on the cluster, 10.3M"): fhhos4 x0.12-x0.23 of HPDDM's time at 10.3M on 128-256 processes (19-20
   iterations against 209-292), x0.26-x0.72 at 1.3M on 64-256, x0.33-x0.38 on `sslp116e` at 6.6M; HPDDM does not
@@ -2621,43 +2720,39 @@ fewer bytes read, not more parallelism.
   coarsening going on there (PETSc GAMG's `-pc_gamg_process_eq_limit`, MueLu's repartitioning, PCTELESCOPE). Expected:
   pure MPI at 1024 near the hybrid's times. Cheaper first: `CoarseSolverMaxRowsPerProcess` = 1000 gave x0.75 / x0.67 at
   1024 over InfiniBand (a new default to measure at 256-1024).
-- **The cluster round prepared on 2026-12-30** (not yet run): one tree `v1.6.0-28-g140f0042-diag`, the commit with
-  diagnostics (`~/code/fhhos4-cluster/diag-v1.6.0-28-g140f0042.patch`): seven more phases in the library's setup table
-  (`[diag] ...`: the creation of the solvers and of the levels, UncondensedAMG before and after the levels, the levels'
-  sizes, the rest of the coarsening and of each level's setup, the K-cycle rule and the cycle vectors: the parts of
-  "Others"; printed from 2% of the setup), MUMPS's `ICNTL` from `FHHOS4_MUMPS_ICNTL` (its analysis and factorization:
-  silent in the solves), and a backtrace of any crashing process (signal handler, stderr; the program's frames by
-  `addr2line -f -C -e bin/fhhos4 <offset>`). The whole round passed locally in `QUICK` (every step, 4 cores). Every run with `-uamg-library-defaults` (the library's defaults: mixed precision, the harmonic extension,
-  `KCycleMinimumOperatorReduction` 2), so the times do not compare with the earlier rounds' (the program's values).
-  Whole `par` nodes, `CPUS=128` (round.sh's default now; the user: never a shape fitted to several node types, waiting
-  in the queue is fine); the meshes and their partitions are in the cluster's cache (premesh not run; it now runs on
-  one node's processes). Three jobs, the walltimes estimated from jobs 3239858-3239859 (cached partitions):
-  - Job 1, one node (2 h 30, estimated 1 h 15): `build`, `mpi` (128 processes), `ctest -R MPI_np`, `memory` (the
-    node's bandwidth), `aster_build`, `omp`: OpenMP strong and weak scaling on 1 to 128 threads (`-solver-threads`),
-    k = 0, 1, 2; the weak point of 128 threads (n=81 at k = 0, 1) covers `Parallelism::Chunk()`'s overflow fix.
-  - Job 2, 8 nodes x 128 processes after job 1 (4 h, estimated 2 h 35): `net` (UCX, OFI verbs, OFI TCP; each node's
-    processor: are they all `par`?), `weak` (1 to 1024 processes, k = 1, 0, 2; ~45 min), `strongnodes` (n=102 at
-    k = 0, 1 from 32 processes, n=60 at k=2 from 64, to 1024: the curves start inside a node; ~27 min), `crash` (k=0,
-    n=161, 1024 processes, that round's parameters: R = 20000 with `ICNTL(4)` = 3, R = 0 with 2, R = 20000 with the
-    analysis sequential on AMD's ordering: the backtrace, the phase MUMPS crashes in, whether the ordering is the cause;
-    ~5 min; the run of `weak` at k=0 on 1024 prints a backtrace too if it crashes), `hybrid` (P / 8 processes of 8
-    threads on 128, 256, 512, 1024 cores, against `weak`'s P x 1; ~26 min with 4 new partitions), `coarsesweep` (R =
-    `CoarseSolverMaxRowsPerProcess` 1000, 2500, 5000 at 256, 512, 1024 processes, k = 1, 0, 2, on `weak`'s meshes; R =
-    20000 is `weak`'s run: a new default; ~46 min, k=2's assembly the most).
-  - Job 3, 8 nodes after job 1 (4 h, estimated 1 h 20, uncertain: 82M DoFs never run): `aster_probe` (cube refined 5
-    on 1024 processes, both solvers), `aster_scale` (fhhos4 against HPDDM, the cases of 2026-12-30 up to 1024: the
-    performance page's elasticity curves).
-  Open beyond it: the `seq` nodes' processor if PBS gives them for `ncpus=128` (`nodetype=par` is refused); TCP against
-  verbs (`tcp`, not in the round); k=0's load per process (36k faces: ~10 times less work than k=1 on as many faces,
-  its times the noisiest), a larger n0 to consider (its meshes made first, `premesh`). The layout's lesson: jobs 2 and 3 wait for job 1's OpenMP (~1 h) when they need only its
-  builds (~10 min), and ~50 min of job 2 runs points of one node on 8: from the next round, the build alone in a short
-  job, then all the jobs at the same time, the points of one node in jobs of one node (`run.pbs`'s `PMIN`, `round.sh`'s
-  template): ~1 h 15 for this round's measurements instead of ~3 h 50.
+- **The round of 2026-12-30/31** (jobs 3240742-3240744; "Distributed memory (MPI)" and Code_Aster's "Against HPDDM
+  on the cluster, scaling", 2026-12-31) — answered: the `seq` nodes have `par`'s processor; "Others" is small at the
+  library's defaults; the k=0 crash is in MUMPS's factorization on 2 processes, its received data corrupted; R = 1000
+  beats the default from 256 processes; the hybrid's gains; the elasticity curves up to 10.3M on 1024. The questions it
+  leaves, for the next round:
+  1. The 1024-process points of k = 1, 2 again (`weak`, `hybrid`), the non-zeros' overflow fixed
+     (`Level::OperatorNonZeros()` in `GlobalNumber`, 2026-12-31): the library's page's curves.
+  2. The coarse levels on rank 0 (`.scratch/coarse-levels-on-fewer-processes`, issue 03's parameter) against R = 1000
+     and the default, 256 to 1024 processes, k = 0, 1, 2: stage 1's measurement.
+  3. The ~1.3 ms per remote process of the setup's first gather (1.2 s at 1024): a second setup in the same processes,
+     or a micro-benchmark in `scripts/perf` (the first and the second `MPI_Gatherv` to rank 0, `MPI_Comm_split`, on 256
+     to 1024 processes, over verbs and TCP). If only the first pays, it is the connections: once per process (a client
+     solving many systems pays it once), and the gather of the coarse levels on rank 0 pays it too.
+  4. The k=0 crash on 2 MUMPS processes: first locally (k=0, a coarsest level of ~30k rows by `-min-rows-per-proc`,
+     MUMPS on 2 processes: a failure there is MUMPS's); else on the cluster, ~40 s each: `FHHOS4_MUMPS_ICNTL=13=1` (no
+     ScaLAPACK root), `FI_MR_CACHE_MAX_COUNT=0` (libfabric's registration cache off), OFI's TCP.
+  5. R = 1000 on one node (8 to 128 processes) before it becomes the default, unless the coarse levels on rank 0 replace
+     it.
+  6. Code_Aster: 82M needs more than 4 GB per process (`MEM=750gb`, the `par` nodes' 768 GB, or 64 processes per node)
+     and 72 min of mesh; its 10.3M mesh on 256 processes took 35 min (2 min on 128, 512, 1024): another count or last.
+  7. The UCX probe out of `net` (hung in three rounds: 3 min per job of several nodes).
+  8. Still open from before: TCP against verbs (the step `tcp`); k=0's load per process (36k faces, ~10 times less work
+     than k=1 on as many: its times the noisiest), a larger n0 (its meshes made first, `premesh`).
+  The walltime's lessons: PBS ran jobs 2 and 3 one after the other on the same 8 nodes, though submitted together after
+  job 1 (6 h 40 for the round instead of ~4 h 10): whether the queue gives 16 nodes at once is to see. Code_Aster's
+  meshes took 2 h 50 of job 3 (estimated ~30 min): time them from these runs (`BENCH mesh` in the logs).
 - **The NUMA follow-ups** — after the round of 2026-12-23 ("Distributed memory (MPI)"), on one node, the trees
   numafix and its next version: the pre-smoother's block inverses written first by the static split; the work vectors
   in fresh memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`, an environment variable: no code); Lanczos
   with `MultiplyInto()` and `scripts/perf`'s micro-benchmark of Eigen's product on 32 threads; `perf stat` with the
-  events' names fixed, for the k=0 gap that the interleave leaves (1.53 times on 1 x 32).
+  events' names fixed, for the k=0 gap that the interleave leaves (1.53 times on 1 x 32). The round of 2026-12-31 (one
+  process on a whole node): from 64 threads to 128 (the second processor) the weak scaling's work doubles and its
+  times x3.5 (the condensation x5.7, the smoothing x4.4), and on 128 threads the strong scaling is slower than on 64.
 - **The condensation, 1.7x on 8 threads** (0.14 / 0.08 s at n=48) — to profile: its sequential part is not known (its
   loops are parallel; the per-cell heap allocations of Eigen's dense blocks, `_W`'s outer index zero-filled by Eigen?).
 - **`BuildByRows()`'s chunks** (the products, the chaining of P, 3.0x on 8 threads): each chunk's vectors grow by
@@ -3743,6 +3838,48 @@ modes); fhhos4 and HPDDM interleaved, best of 2. `STAT_NON_LINE` (s), Code_Aster
   14.59 / 8.61 / 4.62 s (18-19); job 3237008 with its test: 17.98 / 12.77 / 8.79 s.
 - The job: 3 h 31 of 3 h 30, exit 0 (the last step ended 1 min past the walltime), 389 GB of memory at its peak; steps
   `aster_build` 86 s, `aster_probe` 65 s, `aster_nodes` 3 h 26 (of which HPDDM's plate 1 h 44), `aster_node` 181 s.
+
+Against HPDDM on the cluster, scaling (2026-12-31, PBS job 3240744, `~/code/fhhos4-cluster/results/3240742-3240743-3240744`,
+its `aster_solves.txt` by `~/code/fhhos4-cluster/aster_solves.py`): the 8 nodes of the round's job 3 (6 `par`, 2 `seq`:
+one processor type; "Distributed memory (MPI)", 2026-12-31), 128 processes per node, one thread, OpenMPI 5 over UCX.
+The tree `v1.6.0-28-g140f0042-diag`; the cube, `RESI_RELA` 1e-6, k = 1 (`LINEAIRE`) or 2 (`QUADRATIQUE`); fhhos4,
+HPDDM (Code_Aster's defaults, 30 modes), fhhos4, HPDDM in one run on the same mesh, the best of each solver's two.
+`STAT_NON_LINE` (s), Code_Aster's factorization / solve times (rank 0), iterations; the time ratio fhhos4 / HPDDM
+(x0.5: fhhos4 twice faster).
+
+| Case, processes | fhhos4 | HPDDM | Ratio |
+|---|---|---|---|
+| cube 167k, 2 | 4.46 (2.53 / 0.92, 17) | 18.58 (14.21 / 3.36, 32) | x0.24 |
+| cube 167k, 4 | 2.68 (1.47 / 0.61, 17) | 10.52 (7.67 / 2.24, 46) | x0.25 |
+| cube 1.3M, 16 | 8.60 (4.37 / 2.70, 19) | 49.95 (30.00 / 18.42, 100) | x0.17 |
+| cube 1.3M, 32 | 4.61 (2.33 / 1.40, 18) | 22.51 (14.10 / 7.53, 89) | x0.20 |
+| cube 1.3M, 64 | 2.63 (1.27 / 0.77, 20) | 10.45 (7.25 / 2.61, 56) | x0.25 |
+| cube 1.3M, 128 | 1.80 (0.83 / 0.43, 18) | 5.76 (3.63 / 1.68, 60) | x0.31 |
+| cube 1.3M, 256 | 2.65 (1.60 / 0.70, 17) | 4.32 (2.25 / 1.69, 57) | x0.61 |
+| cube 1.3M, 1024 (the probe, once) | 5.38 (4.08 / 0.85, 16) | 14.49 (1.52 / 12.44, 43) | x0.37 |
+| cube 10.3M, 128 | 11.80 (6.36 / 3.53, 19) | 92.85 (33.61 / 57.32, 292) | x0.13 |
+| cube 10.3M, 256 | 10.01 (5.42 / 3.35, 20) | 39.71 (16.73 / 21.75, 209) | x0.25 |
+| cube 10.3M, 512 | 8.07 (4.82 / 2.26, 18) | 20.28 (9.07 / 10.38, 117) | x0.40 |
+| cube 10.3M, 1024 | 7.86 (5.48 / 1.78, 18) | 18.71 (4.59 / 13.42, 79) | x0.42 |
+| k = 2, cube 358k, 4 | 9.51 (6.07 / 1.39, 14) | 43.13 (29.47 / 11.62, 68) | x0.22 |
+| k = 2, cube 2.8M, 32 | 15.92 (9.80 / 3.05, 14) | 181.40 (386) | x0.09 |
+| k = 2, cube 22.2M, 256 | 24.29 (15.28 / 5.10, 18) | cut by the run's time limit | |
+| cube 82M, 1024 | killed in its setup (below) | not reached | |
+
+- fhhos4's iterations 16-20 from 167k to 10.3M, 14-18 at k = 2; HPDDM's 32-292, 68-386 at k = 2.
+- 10.3M from 128 to 1024: fhhos4 flat from 512 (its factorization 4.8-5.5 s, of which fhhos4's own setup 1.8-2.4 s at
+  1024; the rest Code_Aster's conversion and the adapter), HPDDM still gaining (20.28 -> 18.71 s). Against job 3239055
+  (the tree d8feffd1): fhhos4 11.41 -> 11.80 s on 128, 8.95 -> 10.01 on 256 (its factorization 4.86 -> 5.42).
+- Weak scaling, ~40k DoFs per process (4 / 32 / 256): fhhos4 2.68 / 4.61 / 10.01 s, HPDDM 10.52 / 22.51 / 39.71; ~80k
+  (2 / 16 / 128): fhhos4 4.46 / 8.60 / 11.80, HPDDM 18.58 / 49.95 / 92.85.
+- fhhos4's second solve on the same processes is faster at 1024 (10.3M 10.57 -> 7.86 s; fhhos4's setup 2.42 -> 1.77 s),
+  barely at 128 (12.02 -> 11.80): the connections opened by the first ("Distributed memory (MPI)", 2026-12-31).
+- 82M on 1024: Code_Aster's mesh 72 min, then a process killed (exit 137) in fhhos4's setup (the blocks inferred, the
+  levels not printed), the job at its memory limit (`resources_used.mem` 4.0 TB = 8 x 512 GB, `round.sh`'s `MEM`): 4 GB
+  per process is too little for Code_Aster and fhhos4 at 80k DoFs per process. 22.2M at k = 2 on 256: mesh 37 min,
+  fhhos4 24.29 s, HPDDM still running at the run's limit (2400 s of CPU + 300).
+- Code_Aster's mesh (read or built, refined, partitioned): 10.3M 98 s on 128, 2078 s on 256 (2241 s at k = 2), 140 s on
+  512, 107 s on 1024; 1.3M 7-14 s on 16-128, 145 s on 256 (150-190 s for 10.3M on 256 on 2026-12-29).
 
 ### PETSc
 

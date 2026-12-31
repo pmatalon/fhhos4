@@ -75,7 +75,7 @@ See also the dedicated pages:
 # 4. Performance
 
 Setup and solve times on up to 1024 processes (MPI) and on the threads of one node (OpenMP), HHO of degree 0 to 2 on
-tetrahedra: [Performance](library/doc/performance.md).
+tetrahedra, and linear elasticity against HPDDM: [Performance](library/doc/performance.md).
 
 # License
 
