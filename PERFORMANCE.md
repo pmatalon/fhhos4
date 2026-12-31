@@ -2746,6 +2746,23 @@ fewer bytes read, not more parallelism.
   The walltime's lessons: PBS ran jobs 2 and 3 one after the other on the same 8 nodes, though submitted together after
   job 1 (6 h 40 for the round instead of ~4 h 10): whether the queue gives 16 nodes at once is to see. Code_Aster's
   meshes took 2 h 50 of job 3 (estimated ~30 min): time them from these runs (`BENCH mesh` in the logs).
+- **The round prepared on 2026-12-31** (tree `v1.6.0-36-geb7d7bc2`: the commit and the scripts below; whole `par`
+  nodes; the build alone in job 1, then jobs 2-4 at the same time, 10 nodes) — the questions above, by job:
+  - Job 2, 8 nodes from 256 processes: `net` without UCX (question 7); `gather` (question 3:
+    `scripts/perf/gather_latency.cpp`, the first gather to rank 0 against the next ones, the gather and the scatter
+    of each visit of the coarse levels on rank 0, a gather in each node; 128 to 1024 processes, verbs and TCP); `weak`
+    (question 1: k = 1, 2 at 1024 with the overflow fixed; today's default for the next step); `redistribute`
+    (question 2, stage 1: the switch on at `-min-rows-per-proc` 50, 20, 10 against off at the same values with R =
+    1000, k = 1, 0, 2); `hybrid` (question 1's 128 x 8, and with the switch: rank 0's levels on 8 threads); `tcp`
+    (question 8: k=1 at 1024 over TCP).
+  - Job 3, one node from 32 processes: `weak` and `redistribute` (question 5: R = 1000, and the switch, on one node:
+    for the library's default).
+  - Job 4, one node: k=0 with n0 = 20 (`WEAK_N0_K0`, twice the cells per process) on 1 to 128 processes, and
+    `premesh` its meshes up to 1024 processes (question 8, k=0's load; its points over the nodes in the next round).
+  - Not in it: question 4 (the crash: locally first), question 6 (code_aster at 82M).
+  - Estimated from jobs 3240743-3240744: job 2 2 h 30 (walltime 3 h 30: `redistribute` 1 h 35, `hybrid` 35 min,
+    `weak` 16 min), job 3 1 h 25 (2 h 15), job 4 1 h 10 (2 h: GMSH's n=202, 148M cells, ~40 min, last); the round ~2
+    h 40 if jobs 2-4 run at the same time.
 - **The NUMA follow-ups** — after the round of 2026-12-23 ("Distributed memory (MPI)"), on one node, the trees
   numafix and its next version: the pre-smoother's block inverses written first by the static split; the work vectors
   in fresh memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`, an environment variable: no code); Lanczos
