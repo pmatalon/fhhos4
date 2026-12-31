@@ -311,8 +311,9 @@ public:
 		return this->template OperatorOf<T>()->nonZeros();
 	}
 
-	// The number of non-zeros of the operator (of all the processes)
-	BigNumber OperatorNonZeros() const
+	// The number of non-zeros of the operator (of all the processes): beyond BigNumber on many processes (2.3e9 at k=1 on
+	// 1024, PERFORMANCE.md, 2026-12-31)
+	GlobalNumber OperatorNonZeros() const
 	{
 		if (this->DistributedOperator)
 			return this->DistributedOperator->GlobalNonZeros();
