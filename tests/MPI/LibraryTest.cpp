@@ -559,9 +559,10 @@ TEST(DistributedLibrary, ReproducibleModes)
 	}
 }
 
-// MinRowsPerProcess on P processes: the coarsening stops as with CoarseMatrixMaxRows at MinRowsPerProcess * P rows (on
-// 2 and 4 processes, a level earlier than at 1000); at the fine level with the number of faces
-TEST(DistributedLibrary, MinRowsPerProcess)
+// CoarseLevelMinRowsPerProcess on P processes: the coarsening stops as with CoarseMatrixMaxRows at
+// CoarseLevelMinRowsPerProcess * P rows (on 2 and 4 processes, a level earlier than at 1000); at the fine level with
+// the number of faces
+TEST(DistributedLibrary, CoarseLevelMinRowsPerProcess)
 {
 	if (World().Size() == 1)
 		GTEST_SKIP() << "several processes";
@@ -576,7 +577,7 @@ TEST(DistributedLibrary, MinRowsPerProcess)
 	{
 		fhhos4::Solver solver = CartesianSolver(World().Comm());
 		solver.CoarseMatrixMaxRows = coarseMatrixMaxRows;
-		solver.MinRowsPerProcess = minRowsPerProcess;
+		solver.CoarseLevelMinRowsPerProcess = minRowsPerProcess;
 		solver.SetupSym(A_TT, A_TF, A_FF, cellOnes, faceOnes, ghosts);
 		return solver.NumberOfLevels();
 	};
@@ -585,10 +586,10 @@ TEST(DistributedLibrary, MinRowsPerProcess)
 	EXPECT_EQ(levels(1000, (int)system.Faces->GlobalSize), 1);
 }
 
-// RedistributeCoarseLevels on P processes: the first level under MinRowsPerProcess (half the faces per process: the
-// second level) gathered on the process 0, which coarsens it down to CoarseMatrixMaxRows: more levels than without,
-// the same number on all the processes, and with the K-cycle (the default) the iterations of the coarse solve on the
-// processes, +0-1
+// RedistributeCoarseLevels on P processes: the first level under CoarseLevelMinRowsPerProcess (half the faces per
+// process: the second level) gathered on the process 0, which coarsens it down to CoarseMatrixMaxRows: more levels than
+// without, the same number on all the processes, and with the K-cycle (the default) the iterations of the coarse solve
+// on the processes, +0-1
 TEST(DistributedLibrary, RedistributeCoarseLevels)
 {
 	if (World().Size() == 1)
@@ -606,7 +607,7 @@ TEST(DistributedLibrary, RedistributeCoarseLevels)
 	{
 		fhhos4::Solver solver = CartesianSolver(World().Comm());
 		solver.CoarseMatrixMaxRows = 200;
-		solver.MinRowsPerProcess = (int)(system.Faces->GlobalSize / (2 * World().Size()));
+		solver.CoarseLevelMinRowsPerProcess = (int)(system.Faces->GlobalSize / (2 * World().Size()));
 		solver.RedistributeCoarseLevels = redistribute;
 		solver.SetupSym(A_TT, A_TF, A_FF, cellOnes, faceOnes, ghosts);
 		Vector x_T(system.Cells->NOwned), x_F = Vector::Zero(system.Faces->NOwned);

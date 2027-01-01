@@ -373,7 +373,7 @@ void print_usage() {
 	cout << "      Matrix size limit below which the automatic coarsening stops and a direct solver is used (default: 1000)." << endl;
 	cout << "      On several processes: the rows of all of them." << endl;
 	cout << endl;
-	cout << "-min-rows-per-proc NUM" << endl;
+	cout << "-coarse-level-min-rows-per-proc NUM" << endl;
 	cout << "      On several processes, the automatic coarsening also stops when the matrix has at most NUM rows per process on" << endl;
 	cout << "      average (0: only -coarse-size). Default: 50." << endl;
 	cout << endl;
@@ -383,11 +383,12 @@ void print_usage() {
 	cout << "      processes). Default: 20000 (one process up to 20000 rows)." << endl;
 	cout << endl;
 	cout << "-redistribute-coarse-levels {0|1}" << endl;
-	cout << "      On several processes (U-AMG), 1: the level that would be the coarsest (-coarse-size, -min-rows-per-proc), if an" << endl;
-	cout << "      h-level, is gathered on the process 0, and that process coarsens it alone down to -coarse-size rows (the" << endl;
-	cout << "      coarse solver of one process: -coarse-solver-max-rows-per-proc unused); at each visit of that level, the other" << endl;
-	cout << "      processes send it their residual and wait for its correction. The same iterations with the K-cycle (+0-1), more" << endl;
-	cout << "      with the V-cycle (the gathered level's exact solve becomes a cycle over the levels under it). Default: 0." << endl;
+	cout << "      On several processes (U-AMG), 1: the level that would be the coarsest (-coarse-size," << endl;
+	cout << "      -coarse-level-min-rows-per-proc), if an h-level, is gathered on the process 0, and that process coarsens it" << endl;
+	cout << "      alone down to -coarse-size rows (the coarse solver of one process: -coarse-solver-max-rows-per-proc unused); at" << endl;
+	cout << "      each visit of that level, the other processes send it their residual and wait for its correction. The same" << endl;
+	cout << "      iterations with the K-cycle (+0-1), more with the V-cycle (the gathered level's exact solve becomes a cycle over" << endl;
+	cout << "      the levels under it). Default: 0." << endl;
 	cout << endl;
 	cout << "-g {0|1}" << endl;
 	cout << "      Coarse grid operator for the multigrid." << endl;
@@ -865,7 +866,7 @@ int Run(int argc, char* argv[])
 		OPT_CoarseningProlongationCode,
 		OPT_FaceProlongationCode,
 		OPT_CoarseMatrixSize,
-		OPT_MinRowsPerProcess,
+		OPT_CoarseLevelMinRowsPerProcess,
 		OPT_CoarseSolverMaxRowsPerProcess,
 		OPT_RedistributeCoarseLevels,
 		OPT_Smoothers,
@@ -979,7 +980,7 @@ int Run(int argc, char* argv[])
 		 { "coarsening-prolong", required_argument, NULL, OPT_CoarseningProlongationCode },
 		 { "face-prolong", required_argument, NULL, OPT_FaceProlongationCode },
 		 { "coarse-size", required_argument, NULL, OPT_CoarseMatrixSize },
-		 { "min-rows-per-proc", required_argument, NULL, OPT_MinRowsPerProcess },
+		 { "coarse-level-min-rows-per-proc", required_argument, NULL, OPT_CoarseLevelMinRowsPerProcess },
 		 { "coarse-solver-max-rows-per-proc", required_argument, NULL, OPT_CoarseSolverMaxRowsPerProcess },
 		 { "redistribute-coarse-levels", required_argument, NULL, OPT_RedistributeCoarseLevels },
 		 { "smoothers", required_argument, NULL, OPT_Smoothers },
@@ -1499,8 +1500,8 @@ int Run(int argc, char* argv[])
 			case OPT_CoarseMatrixSize:
 				args.Solver.MG.MatrixMaxSizeForCoarsestLevel = atoi(optarg);
 				break;
-			case OPT_MinRowsPerProcess:
-				args.Solver.MG.MinRowsPerProcess = atoi(optarg);
+			case OPT_CoarseLevelMinRowsPerProcess:
+				args.Solver.MG.CoarseLevelMinRowsPerProcess = atoi(optarg);
 				break;
 			case OPT_CoarseSolverMaxRowsPerProcess:
 				args.Solver.CoarseSolverMaxRowsPerProcess = atoi(optarg);

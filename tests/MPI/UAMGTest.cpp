@@ -262,8 +262,9 @@ TEST(DistributedUAMG, CoarsestLevelGatheredOnRoot)
 	}
 }
 
-// RedistributeCoarseLevels above the coarsest level: MinRowsPerProcess at half the rows of the finest level per process,
-// so that the first h-level (about 5k rows) is gathered on the process 0, which coarsens it on as one process down to
+// RedistributeCoarseLevels above the coarsest level: CoarseLevelMinRowsPerProcess at half the rows of the finest level
+// per process, so that the first h-level (about 5k rows) is gathered on the process 0, which coarsens it on as one
+// process down to
 // MatrixMaxSizeForCoarsestLevel and runs these levels at each visit. Against the switch off (the gathered level as the
 // coarsest, on the processes, solved exactly): the same solution, more levels, as many on all the processes, a few
 // more iterations (the V-cycle: against the same depth on the processes). Symmetric or not, singular (the compatibility condition and the pinned DoFs on the process 0), the
@@ -295,7 +296,7 @@ TEST(DistributedUAMG, CoarseLevelsOnRoot)
 						args.Solver.MG.UAMGMixedPrecision = variant.MixedPrecision;
 						args.Solver.MG.Cycle = variant.Cycle;
 						args.Solver.MG.KCycleMinimumOperatorReduction = variant.KCycleMinimumOperatorReduction;
-						args.Solver.MG.MinRowsPerProcess = minRowsPerProcess;
+						args.Solver.MG.CoarseLevelMinRowsPerProcess = minRowsPerProcess;
 						args.Solver.MG.MatrixMaxSizeForCoarsestLevel = 200; // several levels on the process 0
 						args.Solver.MG.RedistributeCoarseLevels = redistribute;
 					};
@@ -303,10 +304,11 @@ TEST(DistributedUAMG, CoarseLevelsOnRoot)
 				PartitionedRun off = SolvePartitioned(system, symmetric, singular, configure(false));
 				PartitionedRun on = SolvePartitioned(system, symmetric, singular, configure(true));
 				// The V-cycle loses the exact solve of the gathered level (a V-cycle on rank 0's levels instead): its
-				// iterations against the same depth on the processes (MinRowsPerProcess 1), as many (2026-12-31: 31-40 there)
+				// iterations against the same depth on the processes (CoarseLevelMinRowsPerProcess 1), as many (2026-12-31:
+				// 31-40 there)
 				PartitionedRun reference = off;
 				if (variant.Cycle == CycleType::V)
-					reference = SolvePartitioned(system, symmetric, singular, [&](ProgramArguments& args) { configure(false)(args); args.Solver.MG.MinRowsPerProcess = 1; });
+					reference = SolvePartitioned(system, symmetric, singular, [&](ProgramArguments& args) { configure(false)(args); args.Solver.MG.CoarseLevelMinRowsPerProcess = 1; });
 				string name = string(shape == PartitionShape::Blocks ? "blocks" : "strips, the first process empty") + (symmetric ? ", symmetric" : ", non-symmetric")
 					+ (singular ? ", singular" : "") + (variant.Cycle == CycleType::V ? ", V-cycle" : "") + (variant.KCycleMinimumOperatorReduction > 0 ? ", K-cycle rule" : "")
 					+ (variant.MixedPrecision ? ", mixed precision" : "") + (variant.Reproducibility != ReproducibilityMode::None ? ", reproducible" : "");
@@ -401,7 +403,7 @@ TEST(DistributedUAMG, CoarseLevelsOnRootWithNearNullSpace)
 				Utils::LogStream = &silent;
 				UAMGWithFCG solver(2, 1, 6, 4, 1e-10, true, [&](ProgramArguments& args)
 				{
-					args.Solver.MG.MinRowsPerProcess = minRowsPerProcess;
+					args.Solver.MG.CoarseLevelMinRowsPerProcess = minRowsPerProcess;
 					args.Solver.MG.MatrixMaxSizeForCoarsestLevel = 200; // several levels on the process 0
 					args.Solver.MG.RedistributeCoarseLevels = redistribute;
 				});

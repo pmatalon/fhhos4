@@ -61,7 +61,7 @@ struct MultigridArguments
 	UAMGProlongation UAMGMultigridProlong = UAMGProlongation::ReconstructTraceOrInject;
 	int NumberOfMeshes = 0;
 	int MatrixMaxSizeForCoarsestLevel = 1000;
-	int MinRowsPerProcess = 50; // -min-rows-per-proc: on several processes (Multigrid::MinRowsPerProcess)
+	int CoarseLevelMinRowsPerProcess = 50; // -coarse-level-min-rows-per-proc: on several processes (Multigrid::CoarseLevelMinRowsPerProcess)
 	bool RedistributeCoarseLevels = false; // -redistribute-coarse-levels: on several processes, the coarse levels on the process 0 (Multigrid::RedistributeCoarseLevels)
 	CycleType Cycle = CycleType::V;
 	int WLoops = 1;

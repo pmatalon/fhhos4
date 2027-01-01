@@ -541,7 +541,7 @@ NB_MODULE(fhhos4, m)
 		.def_rw("CoarseningFactor", &fhhos4::Solver::CoarseningFactor)
 		.def_rw("CoarseMatrixMaxRows", &fhhos4::Solver::CoarseMatrixMaxRows)
 #if FHHOS4_MPI
-		.def_rw("MinRowsPerProcess", &fhhos4::Solver::MinRowsPerProcess)
+		.def_rw("CoarseLevelMinRowsPerProcess", &fhhos4::Solver::CoarseLevelMinRowsPerProcess)
 		.def_rw("CoarseSolverMaxRowsPerProcess", &fhhos4::Solver::CoarseSolverMaxRowsPerProcess)
 		.def_rw("RedistributeCoarseLevels", &fhhos4::Solver::RedistributeCoarseLevels)
 #endif

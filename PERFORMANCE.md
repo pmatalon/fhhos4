@@ -2234,6 +2234,106 @@ named (x0.5: twice faster). Job 1: one node `par` (be-par148, idle at the start)
   1 h 20): `aster_probe` 4 min, `aster_scale` 3 h 08, of which code_aster's meshes 2 h 50 (82M 72 min, 10.3M on 256
   processes 35 and 37 min). The round: 6 h 40 instead of ~4 h 10, jobs 2 and 3 one after the other.
 
+2026-12-31, the round of the coarse levels on rank 0 (PBS jobs 3241363, 3241364, 3241365, 3241366,
+`~/code/fhhos4-cluster/results/3241363-3241364-3241365-3241366`; figure `mpi_weak.svg` in
+`~/code/fhhos4-cluster/plots/3241363-3241364-3241365-3241366`, `scripts/perf/plot_curves.py`, with the points of 1 to
+128 processes of 2026-12-31 above): one tree `v1.6.0-36-geb7d7bc2` (the commit, `gather_latency.cpp` and `run.pbs`).
+Cube-tet, `-s fcglibuamg -uamg-library-defaults`, whole nodes of 128 cores, one process per core, best of 2, elapsed
+setup / solve (s), iterations. M is `-min-rows-per-proc` (`MinRowsPerProcess`), R `-coarse-solver-max-rows-per-proc`
+(`CoarseSolverMaxRowsPerProcess`), "the switch" `-redistribute-coarse-levels 1` (stage 1 of
+`.scratch/coarse-levels-on-fewer-processes`). Ratios are times / times of the reference named (x0.5: twice faster).
+Job 1 (build, MPI tests): be-par047, 4 min. Job 2: 8 nodes, 7 `par` (be-par047, 158, 159, 165-168) and be-seq002,
+2 h 17 of 3 h 30, 1.07 TB. Job 3: be-seq014, 1 h 29 of 2 h 15, 75 GB. Job 4: be-seq015, 1 h 13 of 2 h, 109 GB. Every
+node idle at the start; jobs 2-4 started together, 5 min after job 1.
+- **The network**: OFI's verbs (no UCX probe since this round); the MPI tests passed (job 1).
+- **The gathers to rank 0** (`gather`, `scripts/perf/gather_latency.cpp`, 30 doubles per process, rank 0's times):
+
+  | Processes | first gather, verbs | the next ones | first, TCP | the next ones | gather + scatter per visit, verbs / TCP | split by node, verbs / TCP |
+  |---|---|---|---|---|---|---|
+  | 128 (1 node) | 1.0 ms | 0.3 ms | 1.0 ms | 0.2-0.3 ms | 0.27 / 0.25 ms | 1.2 / 1.4 ms |
+  | 256 | 162 ms | 0.3-0.4 ms | 4.4 ms | 0.9 ms | 0.44 / 1.75 ms | 1.9 / 3.3 ms |
+  | 512 | 504 ms | 0.6-0.8 ms | 12.6 ms | 2.3-2.5 ms | 0.85 / 4.86 ms | 11 / 4.9 ms |
+  | 1024 | 1142 ms | 1.6-1.8 ms | 31.8 ms | 5.3-5.5 ms | 1.53 / 11.1 ms | 57 / 7.1 ms |
+
+  Only the first gather pays: ~1.3 ms per process outside rank 0's node, over verbs (its connections opened by the
+  first message: 2026-12-31's hypothesis confirmed); TCP connects 36 times faster at 1024, but its messages are slower
+  (each visit 7 times). A gather within each node: 0.6 ms, the first as the next, on both. A client solving several
+  systems in the same processes pays the connections once; the first setup pays them in every gather from all the
+  processes to one: the coarsest factorization at R = 20000 (1.2-1.5 s at 1024 on 2026-12-31: these connections) and
+  the switch.
+- **MPI weak scaling** (the library's defaults, M = 50, R = 20000; the overflow of 2026-12-31 fixed): k=1 0.916 / 1.507,
+  30 (256), 1.720 / 2.156, 30 (512), 2.695 / 2.838, 30 (1024); k=2 0.782 / 1.697, 35, 1.307 / 2.032, 35, 2.393 /
+  3.304, 35; k=0 0.732 / 0.740, 28, 1.544 / 1.429, 29, failed at 1024 (MUMPS on 2 processes, `INFOG(1)` = -40, both
+  runs, the third round). The iterations flat from 128 processes (k=1 30, k=2 34-35, k=0 28-29); the 256-512 points
+  within 4% of 2026-12-31's. On one node (job 3): k=0 0.187 / 0.272 (32), 0.239 / 0.356 (64), 0.328 / 0.551 (128);
+  k=1 0.363 / 0.920, 0.436 / 1.012, 0.524 / 1.333; k=2 0.352 / 1.242, 0.421 / 1.374, 0.448 / 1.397.
+- **The coarse levels: the parameters (stage 0) against the switch (stage 1)**, 8 nodes; "off" is MUMPS on
+  ceil(rows / 1000) processes (R = 1000); the coarsest rows (or those gathered on rank 0) at M = 50 / at M = 20 and 10:
+
+  | P, k, iterations (rows) | default (M = 50, R = 20000) | off, M = 50 | off, M = 20 | off, M = 10 | switch, M = 50 | switch, M = 20 | switch, M = 10 |
+  |---|---|---|---|---|---|---|---|
+  | 256, k=0, 28 (8835 / 1931) | 0.732 / 0.740 | 0.592 / 0.584 | 0.553 / 0.500 | 0.548 / 0.494 | 0.641 / 0.550 | 0.656 / 0.459 | 0.657 / 0.470 |
+  | 256, k=1, 30 (7772 / 2023) | 0.916 / 1.507 | 0.732 / 1.375 | 0.808 / 1.366 | 0.794 / 1.305 | 0.821 / 1.277 | 0.868 / 1.253 | 0.858 / 1.232 |
+  | 256, k=2, 35 (3496) | 0.782 / 1.697 | 0.617 / 1.657 | 0.622 / 1.772 | 0.631 / 1.673 | 0.742 / 1.598 | 0.752 / 1.679 | not fired: 0.786 / 1.627 |
+  | 512, k=0, 29 (17461 / 4185) | 1.544 / 1.429 | 1.074 / 0.746 | 0.886 / 0.615 | 0.906 / 0.665 | 1.150 / 0.839 | 1.215 / 0.579 | 1.253 / 0.613 |
+  | 512, k=1, 30 (15882 / 3576) | 1.720 / 2.156 | 1.122 / 1.541 | 0.969 / 1.415 | 0.960 / 1.395 | 1.359 / 1.540 | 1.588 / 1.434 | 1.392 / 1.497 |
+  | 512, k=2, 35 (7480) | 1.307 / 2.032 | 0.791 / 1.924 | 0.824 / 1.832 | 0.806 / 1.868 | 1.217 / 1.923 | 1.202 / 1.792 | not fired: 1.340 / 2.096 |
+  | 1024, k=0, 30 (36174 / 8665) | failed | 1.928 / 1.079 | 1.419 / 0.827 | 1.446 / 0.816 | 2.321 / 1.708 | 2.264 / 1.005 | 2.476 / 1.018 |
+  | 1024, k=1, 30 (33008 / 7770) | 2.695 / 2.838 | 2.142 / 1.813 | 1.417 / 1.574 | 1.460 / 1.585 | 2.547 / 2.554 | 2.529 / 1.639 | 2.572 / 1.619 |
+  | 1024, k=2, 35 (15431) | 2.393 / 3.304 | 1.207 / 2.168 | 1.187 / 2.249 | 1.247 / 2.208 | 2.368 / 2.376 | 2.044 / 2.636 | not fired: 2.445 / 3.243 |
+
+  - Stage 0 wins: M = 20 with R = 1000 against the default, setup x0.50-0.88 and solve x0.43-0.91 from 256 to 1024
+    (k=2 at 256: solve x1.04), x0.53 / x0.55 at k=1 on 1024; and k=0 runs at 1024 (MUMPS on 9 processes). Off, M = 10
+    and 20 make the same levels (their times within 8%: noise); M = 20 against 50 at R = 1000, k = 0, 1 (k=2 makes the
+    same levels): setup x0.66-0.86, solve x0.77-0.92 at 512-1024; at 256 x0.93 / x0.86 (k=0), x1.10 / x0.99 (k=1).
+  - The switch loses on 8 nodes: against off at the same M = 20, setup x1.07-1.21 (256), x1.37-1.64 (512), x1.60-1.78
+    (1024), the excess (0.06-0.13, 0.33-0.62, 0.85-1.11 s) about the first gather's connections above (0.16, 0.50, 1.14
+    s). The solve x0.92-0.95 at 256, x0.94-1.01 at 512, x1.04-1.22 at 1024: rank 0's levels visited 1.2-1.7 times as
+    often as the coarsest (k=0, M = 10, 1024: 152 visits at 2.8 ms, the gather and the scatter ~1.5 ms of it, against
+    MUMPS's 100 at 3.5 ms on 9 processes; level 4 114 visits instead of 100). At M = 50, rank 0 coarsens 33k rows on
+    one core: 7-8 ms per visit (k=1, 1024).
+  - "Not fired": at k=2 with M = 10 the distributed coarsening stalls first ("the mesh cannot be coarsened any more":
+    2077 cells on 1024 processes, 15431 rows > 10 P): no gather, MUMPS on one process (the switch's runs keep R =
+    20000). The switch only fires on a level that the size rule makes the coarsest, not on a stall.
+- **The weak curve at M = 20, R = 1000** (the runs above, read on 2027-01-01; figure `weak_old_new_defaults.png` and its
+  script `weak_defaults.py` in the plots' directory; rank 0's timers, the best run): from 128 to 1024 processes, the
+  solve without the coarse solve k=0 0.39, 0.38, 0.41, 0.47 s, k=1 1.16, 1.19, 1.20, 1.21, k=2 1.29, 1.58, 1.49, 1.61;
+  the coarse solve (MUMPS's solves with their gathers and scatters) k=0 0.056, 0.106, 0.200, 0.350 s, k=1 0.063, 0.156,
+  0.197, 0.353, k=2 0.118, 0.175, 0.326, 0.619: it doubles with the processes, 23-43% of the solve at 1024 (at the old
+  defaults 1.49 and 1.54 s at k = 1, 2, 47-53%). The coarsest factorization k=2 0.010, 0.020, 0.075, 0.284 s. The setup
+  x2.8-4.9 from 128 to 1024, at 1024 53-55% at level 0 (k=0) or level 1 (k=1), the factorization 3-23%.
+- **One node** (job 3, 32-128 processes; the gathered level 323-4219 rows): at 32 every column within 2%; off M = 20
+  against the default, at 64 and at 128: k=0 x0.95 / x0.94 and x0.92 / x0.81, k=1 x0.98 / x1.04 and x0.98 / x0.93, k=2
+  x0.99 / x1.00 and x1.00 / x1.02. R = 1000 at M = 50 against the default: setup x0.96-1.01, solve x0.94-1.07. The
+  switch against off at the same M: setup x0.95-1.01, solve x0.83-1.03. R = 1000 and M = 20 cost nothing on one node.
+- **MPI x OpenMP** (P / 8 processes of 8 threads, `-ppn 16`), without / with the switch (gathered: 539-3588 rows):
+
+  | Cores | k=0 | k=1 | k=2 |
+  |---|---|---|---|
+  | 256 (32 x 8) | 0.413 / 0.548, 0.408 / 0.543 (30) | 0.665 / 1.326, 0.643 / 1.304 (30) | 0.533 / 1.560, 0.526 / 1.533 (35) |
+  | 512 (64 x 8) | 0.503 / 0.605, 0.492 / 0.558 (30) | 0.765 / 1.408, 0.766 / 1.403 (30) | 0.628 / 1.676, 0.629 / 1.592 (35) |
+  | 1024 (128 x 8) | 0.748 / 0.792, 0.720 / 0.654 (31) | 0.986 / 1.593, 1.016 / 1.549 (31) | 0.814 / 1.883, 0.766 / 1.776 (35) |
+
+  The switch helps the hybrid a little (setup x0.94-1.03, solve x0.83-1.00): 128 processes to gather from, 8 threads
+  on rank 0. Against pure MPI's best (off, M = 20) at 1024: setup x0.53 / x0.70 / x0.69 (k = 0, 1, 2), solve x0.96 /
+  x1.01 / x0.84: the solve at k=1 the same. The setup's gap at k=1 is level 1's (the h-coarsening of k=0's 37M rows;
+  the coarse operators, 0.77 s of the setup in all): 0.74 s on 1024 x 1 against 0.32 s on 128 x 8.
+- **OFI's TCP** (`tcp`, k=1 on 1024, the defaults): 2.128 / 4.968 against verbs' 2.695 / 2.838: setup x0.79 (the
+  connections), solve x1.75.
+- **k=0 with twice the cells per process** (job 4, `WEAK_N0_K0=20`, n = 20 P^(1/3)): 0.170 / 0.160, 24 (1 process);
+  0.196 / 0.186, 24 (2); 0.224 / 0.222, 25 (4); 0.271 / 0.341, 26 (8); 0.308 / 0.442, 28 (16); 0.337 / 0.455, 28 (32);
+  0.421 / 0.576, 28 (64); 0.521 / 0.689, 29 (128). Against n0 = 16 (one process: 2026-12-31's run): x1.9 / x2.1 on
+  one process (the work), x1.6 / x1.25 on 128; the weak efficiency on the node (time on 1 / on 128) from 27% / 14% to
+  33% / 23%.
+- **Meshes** (`premesh`, job 4): every mesh of n0 = 12, 16, 20 up to 1024 processes in the cache but n=202 (37M
+  cells, n0 = 20 at 1024): GMSH meshed it (cached), then its partition into 128 parts threw `std::bad_array_new_length`
+  after 31 min; n=161 (18.7M cells) passes: a 32-bit size in GMSH's partitioner, probably. The longest of the others:
+  n=160 17 min, n=127 8 min, n=128 3 min (GMSH's mesh, or only the partition into 128 parts).
+- The walltime: job 2 2 h 17 (estimated 2 h 30): `net` 14 s, `gather` 22 s, `weak` 16 min, `redistribute` 1 h 33 (108
+  runs, ~50 s each), `hybrid` 27 min, `tcp` 1 min. Job 3 1 h 29 (1 h 25): `weak` 13 min, `redistribute` 1 h 16 (~42 s
+  per run). Job 4 1 h 13 (1 h 10): `weak` 8 min, `premesh` 1 h 05 (n=202 31 min to its failure). The round 2 h 21
+  (estimated 2 h 40): PBS gave the 10 nodes at once.
+
 **The reproducibility modes** (2026-11-26, ADR-0024): the cost of `-reproducibility on-any-nthreads` against `none`
 (the default), within the memory caps, plugged in, best of 2, elapsed setup / solve (s). Ratios are times with / times
 without (x0.5: twice faster). Scripts and logs: `build/bench_repro/` (`run.sh`), `build-mpi/bench_repro_mpi/`.
@@ -2701,7 +2801,8 @@ fewer bytes read, not more parallelism.
 - **The coarse solve on more MUMPS processes** — the default since 2026-12-26 (`CoarseSolverMaxRowsPerProcess` = 20000,
   Done) rests on coarse matrices of at most 12k rows over TCP. Measured over InfiniBand on 2026-12-31 (`coarsesweep`,
   "Distributed memory (MPI)"): R = 1000 against 20000 at every point of 256-1024 processes, setup x0.47-0.83, solve
-  x0.57-0.95; one node not measured (the round of 2026-12-30/31's question 5).
+  x0.57-0.95; on one node (2026-12-31, the round of the coarse levels on rank 0) x0.96-1.01 / x0.94-1.07: costs
+  nothing. With `MinRowsPerProcess` = 20 the candidate defaults (the round of 2026-12-31, question 1).
 - **Code_Aster against HPDDM on several nodes** — answered by the round of 2026-12-29 (job 3239055; Code_Aster,
   "Against HPDDM on the cluster, 10.3M"): fhhos4 x0.12-x0.23 of HPDDM's time at 10.3M on 128-256 processes (19-20
   iterations against 209-292), x0.26-x0.72 at 1.3M on 64-256, x0.33-x0.38 on `sslp116e` at 6.6M; HPDDM does not
@@ -2718,51 +2819,45 @@ fewer bytes read, not more parallelism.
   factorization and solves take half of the setup and of the solve. 128 processes x 8 threads on the same cores reach
   8 levels: the setup x0.33, the solve x0.59. The usual remedy: the coarse levels moved to fewer processes, the
   coarsening going on there (PETSc GAMG's `-pc_gamg_process_eq_limit`, MueLu's repartitioning, PCTELESCOPE). Expected:
-  pure MPI at 1024 near the hybrid's times. Cheaper first: `CoarseSolverMaxRowsPerProcess` = 1000 gave x0.75 / x0.67 at
-  1024 over InfiniBand (a new default to measure at 256-1024).
-- **The round of 2026-12-30/31** (jobs 3240742-3240744; "Distributed memory (MPI)" and Code_Aster's "Against HPDDM
-  on the cluster, scaling", 2026-12-31) — answered: the `seq` nodes have `par`'s processor; "Others" is small at the
-  library's defaults; the k=0 crash is in MUMPS's factorization on 2 processes, its received data corrupted; R = 1000
-  beats the default from 256 processes; the hybrid's gains; the elasticity curves up to 10.3M on 1024. The questions it
-  leaves, for the next round:
-  1. The 1024-process points of k = 1, 2 again (`weak`, `hybrid`), the non-zeros' overflow fixed
-     (`Level::OperatorNonZeros()` in `GlobalNumber`, 2026-12-31): the library's page's curves.
-  2. The coarse levels on rank 0 (`.scratch/coarse-levels-on-fewer-processes`, issue 03's parameter) against R = 1000
-     and the default, 256 to 1024 processes, k = 0, 1, 2: stage 1's measurement.
-  3. The ~1.3 ms per remote process of the setup's first gather (1.2 s at 1024): a second setup in the same processes,
-     or a micro-benchmark in `scripts/perf` (the first and the second `MPI_Gatherv` to rank 0, `MPI_Comm_split`, on 256
-     to 1024 processes, over verbs and TCP). If only the first pays, it is the connections: once per process (a client
-     solving many systems pays it once), and the gather of the coarse levels on rank 0 pays it too.
-  4. The k=0 crash on 2 MUMPS processes: first locally (k=0, a coarsest level of ~30k rows by `-min-rows-per-proc`,
-     MUMPS on 2 processes: a failure there is MUMPS's); else on the cluster, ~40 s each: `FHHOS4_MUMPS_ICNTL=13=1` (no
-     ScaLAPACK root), `FI_MR_CACHE_MAX_COUNT=0` (libfabric's registration cache off), OFI's TCP.
-  5. R = 1000 on one node (8 to 128 processes) before it becomes the default, unless the coarse levels on rank 0 replace
-     it.
+  pure MPI at 1024 near the hybrid's times. Measured 2026-12-31 (the round of the coarse levels on rank 0): the
+  parameters alone (stage 0: `MinRowsPerProcess` = 20, `CoarseSolverMaxRowsPerProcess` = 1000) reach the hybrid's solve
+  at k=1 on 1024 (1.574 s against 1.593; the setup 1.417 against 0.986), the coarsest 4 times smaller (7.8k rows);
+  stage 1 (the coarse levels on rank 0) loses to it on 8 nodes (setup x1.07-1.78, solve x0.92-1.22).
+- **The round of 2026-12-31** (jobs 3241363-3241366; "Distributed memory (MPI)", the round of the coarse levels on
+  rank 0) — answered: the 1024 points of k = 1, 2 with the overflow fixed (30 and 35 iterations, as at 512); only the
+  first gather to rank 0 pays (the connections of OFI's verbs, ~1.3 ms per process outside rank 0's node); the switch
+  (stage 1) loses to M = 20 with R = 1000 (stage 0) on 8 nodes and gains a little on the hybrid; R = 1000 and M = 20
+  cost nothing on one node; TCP's setup x0.79, solve x1.75 of verbs'; k=0 with twice the cells per process; UCX left
+  out. The questions it leaves:
+  1. Done on 2027-01-01: the library's defaults `CoarseLevelMinRowsPerProcess` = 20 (renamed from `MinRowsPerProcess`,
+     the program's option `-coarse-level-min-rows-per-proc`) and `CoarseSolverMaxRowsPerProcess` = 1000 (ADR-0021
+     amended; the program's stay 50 and 20000). Left: the library page's curves again (`library/doc/performance.md`: its
+     1024 points ran the overflow and the old defaults), every point at the new defaults (weak, strong, hybrid).
+  2. Stage 2 (the coarse levels on sub-communicators) for more than 1024 processes: at the new defaults, from 128 to
+     1024, the solve without the coarse solve is flat at k=1 and +22-25% at k = 0, 2, but the coarse solve doubles with
+     the processes (23-43% of the solve at 1024; the round's entry, "the weak curve at M = 20, R = 1000"): ADR-0026's
+     wall, moved. Extrapolated, not measured: +0.35 s in the solve at 2048 (k = 0, 1; k=2 +0.6 s), +1.05 s at 4096 (k=2
+     +1.9 s). The switch (stage 1) keeps the slope: its gather and scatter per visit grow with the processes too (0.27,
+     0.44, 0.85, 1.53 ms from 128 to 1024), its first gather's connections as well (1.14 s at 1024); off by default.
+     Stage 2 bounds both: the coarse levels on P' processes, each gathering from a group within a node (0.6 ms), down to
+     `CoarseMatrixMaxRows`. First, the cluster at 2048 and 4096 processes (16 and 32 nodes, mediumq) at the new
+     defaults, whether the doubling holds; k=1 there needs n=203 and 256, beyond the n=202 that GMSH fails to partition
+     (item 5). A gather in two stages (within each node, then the nodes' first processes to rank 0) would open 7
+     connections instead of 896 at 1024: the gathers of stage 2 in small. Stage 2 leaves the setup's growth (x2.8-4.9
+     from 128 to 1024): mostly levels 0 and 1 (item 3), the factorization 3-23%.
+  3. A second setup in the same processes (the connections open): what the default, R = 1000 and the switch cost then,
+     and whether level 1's setup at 1024 (0.74 s on 1024 x 1 against 0.32 s on 128 x 8, the setup's gap to the hybrid)
+     is connections or work. Needs a way to set up twice in one run (the program has none; the library's test client?).
+  4. The k=0 failure on 2 MUMPS processes (`INFOG(1)` = -40 or signal 11, three rounds): locally first (k=0, a coarsest
+     level of ~30k rows by `-coarse-level-min-rows-per-proc`, MUMPS on 2 processes). R = 1000 avoids it at 1024 (9-37
+     processes), not the bug.
+  5. k=0 at n0 = 20 over the nodes: 256 and 512 (n=127, 160, in the cache; their partitions into 256 / 512 parts paid by
+     the first run). 1024 needs n=202, whose partition GMSH fails (37M cells, `std::bad_array_new_length`): another
+     partitioner, or n0 = 20 up to 512 only.
   6. Code_Aster: 82M needs more than 4 GB per process (`MEM=750gb`, the `par` nodes' 768 GB, or 64 processes per node)
      and 72 min of mesh; its 10.3M mesh on 256 processes took 35 min (2 min on 128, 512, 1024): another count or last.
-  7. The UCX probe out of `net` (hung in three rounds: 3 min per job of several nodes).
-  8. Still open from before: TCP against verbs (the step `tcp`); k=0's load per process (36k faces, ~10 times less work
-     than k=1 on as many: its times the noisiest), a larger n0 (its meshes made first, `premesh`).
-  The walltime's lessons: PBS ran jobs 2 and 3 one after the other on the same 8 nodes, though submitted together after
-  job 1 (6 h 40 for the round instead of ~4 h 10): whether the queue gives 16 nodes at once is to see. Code_Aster's
-  meshes took 2 h 50 of job 3 (estimated ~30 min): time them from these runs (`BENCH mesh` in the logs).
-- **The round prepared on 2026-12-31** (tree `v1.6.0-36-geb7d7bc2`: the commit and the scripts below; whole `par`
-  nodes; the build alone in job 1, then jobs 2-4 at the same time, 10 nodes) — the questions above, by job:
-  - Job 2, 8 nodes from 256 processes: `net` without UCX (question 7); `gather` (question 3:
-    `scripts/perf/gather_latency.cpp`, the first gather to rank 0 against the next ones, the gather and the scatter
-    of each visit of the coarse levels on rank 0, a gather in each node; 128 to 1024 processes, verbs and TCP); `weak`
-    (question 1: k = 1, 2 at 1024 with the overflow fixed; today's default for the next step); `redistribute`
-    (question 2, stage 1: the switch on at `-min-rows-per-proc` 50, 20, 10 against off at the same values with R =
-    1000, k = 1, 0, 2); `hybrid` (question 1's 128 x 8, and with the switch: rank 0's levels on 8 threads); `tcp`
-    (question 8: k=1 at 1024 over TCP).
-  - Job 3, one node from 32 processes: `weak` and `redistribute` (question 5: R = 1000, and the switch, on one node:
-    for the library's default).
-  - Job 4, one node: k=0 with n0 = 20 (`WEAK_N0_K0`, twice the cells per process) on 1 to 128 processes, and
-    `premesh` its meshes up to 1024 processes (question 8, k=0's load; its points over the nodes in the next round).
-  - Not in it: question 4 (the crash: locally first), question 6 (code_aster at 82M).
-  - Estimated from jobs 3240743-3240744: job 2 2 h 30 (walltime 3 h 30: `redistribute` 1 h 35, `hybrid` 35 min,
-    `weak` 16 min), job 3 1 h 25 (2 h 15), job 4 1 h 10 (2 h: GMSH's n=202, 148M cells, ~40 min, last); the round ~2
-    h 40 if jobs 2-4 run at the same time.
+  The walltime's lessons: the estimates from the previous round's runs held (each job within 10%); PBS gave 10 nodes at
+  once (jobs 2-4 together, 5 min after the build).
 - **The NUMA follow-ups** — after the round of 2026-12-23 ("Distributed memory (MPI)"), on one node, the trees
   numafix and its next version: the pre-smoother's block inverses written first by the static split; the work vectors
   in fresh memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`, an environment variable: no code); Lanczos

@@ -428,20 +428,21 @@ namespace fhhos4
 		// On several processes (Comm), the coarsening also stops when the matrix has at most this many rows per process
 		// on average (0: only CoarseMatrixMaxRows): the aggregates stay within each process, so on many processes the
 		// coarsest matrix cannot reach CoarseMatrixMaxRows, and the last levels would have a few rows per process.
-		int MinRowsPerProcess = 50;
+		int CoarseLevelMinRowsPerProcess = 20;
 		// On several processes, the coarsest matrix is factorized and solved by MUMPS on as few processes as keep at most
-		// this many of its rows on each (by default, one process up to 20000 rows), each gathering the rows of a group of
-		// consecutive processes: MUMPS's solves on many processes cost more in communication than they save. 0: MUMPS on
-		// all the processes. Not negative. Not in the reproducible modes (Reproducibility), where the coarsest matrix is
-		// gathered on the process of rank 0.
-		int CoarseSolverMaxRowsPerProcess = 20000;
-		// On several processes: the level that would be the coarsest (CoarseMatrixMaxRows, MinRowsPerProcess), if an
-		// h-level, is gathered on the process of rank 0, and that process coarsens it alone down to CoarseMatrixMaxRows
-		// rows, solved by the coarse solver of one process (CoarseSolverMaxRowsPerProcess unused); at each visit of that
-		// level, the other processes send it their residual and wait for its correction. Saves the factorization and the
-		// solves of a coarsest matrix that grows with the number of processes. With the K-cycle (Cycle::K) the iterations
-		// stay the same (+0-1); with the V-cycle they increase (the exact solve of the gathered level replaced by a cycle
-		// over the levels under it). Allowed in the reproducible modes (Reproducibility): the gather in rank order.
+		// this many of its rows on each (by default, one process up to 1000 rows), each gathering the rows of a group of
+		// consecutive processes: small groups gather within a node, and MUMPS's solves on all the processes cost more in
+		// communication than they save. 0: MUMPS on all the processes. Not negative. Not in the reproducible modes
+		// (Reproducibility), where the coarsest matrix is gathered on the process of rank 0.
+		int CoarseSolverMaxRowsPerProcess = 1000;
+		// On several processes: the level that would be the coarsest (CoarseMatrixMaxRows, CoarseLevelMinRowsPerProcess),
+		// if an h-level, is gathered on the process of rank 0, and that process coarsens it alone down to
+		// CoarseMatrixMaxRows rows, solved by the coarse solver of one process (CoarseSolverMaxRowsPerProcess unused); at
+		// each visit of that level, the other processes send it their residual and wait for its correction. Saves the
+		// factorization and the solves of a coarsest matrix that grows with the number of processes. With the K-cycle
+		// (Cycle::K) the iterations stay the same (+0-1); with the V-cycle they increase (the exact solve of the gathered
+		// level replaced by a cycle over the levels under it). Allowed in the reproducible modes (Reproducibility): the
+		// gather in rank order.
 		bool RedistributeCoarseLevels = false;
 #endif
 		// Solver of the coarsest level. Default: Cholesky for a symmetric matrix, LU otherwise. On several processes:

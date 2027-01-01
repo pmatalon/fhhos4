@@ -245,9 +245,10 @@ step_nodes() {
 # ceil(N_c / R) processes, each the root of a group of consecutive ones whose rows it gathers ("all": 0, MUMPS on all the
 # processes, the default before 2026-12-26; 1000000000: on the process 0); then
 # the matrix gathered on the process 0 and factorized by Eigen (-reproducibility on-fixed-nthreads); then on all the
-# nodes, a larger coarsest level (-min-rows-per-proc 200 instead of 50). Each log gives N_c and P_c ("Coarse solver:
-# MUMPS on ...", when fewer) and the coarse solve's time in the solve ("Coarse solve"). First, whether the nodes could
-# use InfiniBand (ib0 and mlx5_0: the env's UCX saw only tcp on 2026-12-23, rc_mlx5 and dc_mlx5 on 2026-12-26).
+# nodes, a larger coarsest level (-coarse-level-min-rows-per-proc 200 instead of 50). Each log gives N_c and P_c
+# ("Coarse solver: MUMPS on ...", when fewer) and the coarse solve's time in the solve ("Coarse solve"). First, whether
+# the nodes could use InfiniBand (ib0 and mlx5_0: the env's UCX saw only tcp on 2026-12-23, rc_mlx5 and dc_mlx5 on
+# 2026-12-26).
 step_coarse() {
 	local total=$(((NODES > 0 ? NODES : 1) * MAX)) case list="" p r # no PBS_NODEFILE (QUICK): one node
 	for ((p = MAX; p <= total; p *= 2)); do list+=" $p,1"; done
@@ -263,7 +264,7 @@ step_coarse() {
 		done
 		scale coarse/$(tag $case)_gathered "" "$list" $CUBE $case -reproducibility on-fixed-nthreads
 		for r in all 5000 1000000000; do
-			scale coarse/$(tag $case)_minrows200_R$r "" "$total,1" $CUBE $case -min-rows-per-proc 200 -coarse-solver-max-rows-per-proc ${r/all/0}
+			scale coarse/$(tag $case)_minrows200_R$r "" "$total,1" $CUBE $case -coarse-level-min-rows-per-proc 200 -coarse-solver-max-rows-per-proc ${r/all/0}
 		done
 	done
 }
@@ -590,19 +591,20 @@ step_coarsesweep() {
 	done
 }
 # The coarse levels on the process 0 (-redistribute-coarse-levels 1, ADR-0026) on the points of step coarsesweep, k = 1,
-# 0, 2: -min-rows-per-proc M = 50, 20, 10, where the level is gathered (the rows the process 0 receives and coarsens on
-# one core); against the switch off at the same M with MUMPS on ceil(N_c / 1000) processes (today's default, M = 50 and
-# R = 20000: step weak). The logs' tables: the visits of the levels of the process 0 and their times.
+# 0, 2: -coarse-level-min-rows-per-proc M = 50, 20, 10, where the level is gathered (the rows the process 0 receives and
+# coarsens on one core); against the switch off at the same M with MUMPS on ceil(N_c / 1000) processes (the defaults
+# until 2027-01-01, M = 50 and R = 20000: step weak). The logs' tables: the visits of the levels of the process 0 and
+# their times.
 step_redistribute() {
 	local k p n m
 	for k in 1 0 2; do
 		for p in $(points $((TOTAL / 4))); do
 			n=$(nweak $(n0_of $k) $p)
 			for m in 50 20 10; do
-				scale redistribute/k${k}_p${p}_n${n}_M$m "" "$p,1" $CUBE -k $k -n $n -min-rows-per-proc $m -redistribute-coarse-levels 1
+				scale redistribute/k${k}_p${p}_n${n}_M$m "" "$p,1" $CUBE -k $k -n $n -coarse-level-min-rows-per-proc $m -redistribute-coarse-levels 1
 			done
 			for m in 50 20 10; do
-				scale redistribute/k${k}_p${p}_n${n}_M${m}_off "" "$p,1" $CUBE -k $k -n $n -min-rows-per-proc $m -coarse-solver-max-rows-per-proc 1000
+				scale redistribute/k${k}_p${p}_n${n}_M${m}_off "" "$p,1" $CUBE -k $k -n $n -coarse-level-min-rows-per-proc $m -coarse-solver-max-rows-per-proc 1000
 			done
 		done
 	done

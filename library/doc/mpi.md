@@ -63,7 +63,7 @@ waiting.
 
 - Each process aggregates its own cells; the faces between processes are kept. The coarsest level is factorized and
   solved by MUMPS on as few processes as keep at most `CoarseSolverMaxRowsPerProcess` of its rows on each (one process
-  by default, up to 20000 rows), each gathering the rows of a group of consecutive processes. MUMPS's solutions on
+  by default, up to 1000 rows), each gathering the rows of a group of consecutive processes. MUMPS's solutions on
   several processes vary from run to run at the rounding level. The number of iterations may change slightly with the
   number of processes.
 - With `RedistributeCoarseLevels`, the level that would be the coarsest is gathered on the process of rank 0 instead,

@@ -628,7 +628,7 @@ namespace fhhos4
 			mg.CoarseningFactor = s.CoarseningFactor;
 			mg.MatrixMaxSizeForCoarsestLevel = s.CoarseMatrixMaxRows;
 #if FHHOS4_MPI
-			mg.MinRowsPerProcess = s.MinRowsPerProcess;
+			mg.CoarseLevelMinRowsPerProcess = s.CoarseLevelMinRowsPerProcess;
 			args.Solver.CoarseSolverMaxRowsPerProcess = s.CoarseSolverMaxRowsPerProcess;
 			mg.RedistributeCoarseLevels = s.RedistributeCoarseLevels;
 #endif

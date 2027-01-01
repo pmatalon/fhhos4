@@ -254,8 +254,8 @@ public:
 		if (fromProgram("coarse-size"))
 			s.CoarseMatrixMaxRows = mg.MatrixMaxSizeForCoarsestLevel;
 #if FHHOS4_MPI
-		if (fromProgram("min-rows-per-proc"))
-			s.MinRowsPerProcess = mg.MinRowsPerProcess;
+		if (fromProgram("coarse-level-min-rows-per-proc"))
+			s.CoarseLevelMinRowsPerProcess = mg.CoarseLevelMinRowsPerProcess;
 		if (fromProgram("coarse-solver-max-rows-per-proc"))
 			s.CoarseSolverMaxRowsPerProcess = args.Solver.CoarseSolverMaxRowsPerProcess;
 		if (fromProgram("redistribute-coarse-levels"))

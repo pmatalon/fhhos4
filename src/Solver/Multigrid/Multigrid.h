@@ -49,7 +49,7 @@ public:
 	int MatrixMaxSizeForCoarsestLevel;
 	// On several processes, the coarsening also stops at this many rows per process on average (0: no such stop): the
 	// aggregation stays within each process, so MatrixMaxSizeForCoarsestLevel may be out of reach on many of them
-	int MinRowsPerProcess = 0;
+	int CoarseLevelMinRowsPerProcess = 0;
 	// On several processes (U-AMG): the coarsest level, if an h-level, gathered on the process 0 instead of assembled on
 	// the processes (Level::Redistributed), and solved there by the coarse solver of one process (Eigen's, or MUMPS on
 	// that process alone); at each visit, the restricted residual gathered there and the correction scattered back
@@ -582,13 +582,13 @@ private:
 	}
 
 	// The same for the level levelNumber of nUnknowns rows (of all the processes) and of degree degree, on the processes
-	// of the solver (distributed: MinRowsPerProcess applies) or on one (a level gathered on the process 0, and those under
-	// it: MatrixMaxSizeForCoarsestLevel alone)
+	// of the solver (distributed: CoarseLevelMinRowsPerProcess applies) or on one (a level gathered on the process 0, and
+	// those under it: MatrixMaxSizeForCoarsestLevel alone)
 	bool CoarseLevelNeeded(GlobalNumber nUnknowns, int degree, int levelNumber, bool distributed)
 	{
 		GlobalNumber maxSize = MatrixMaxSizeForCoarsestLevel;
 		if (this->Distributed && distributed)
-			maxSize = max(maxSize, (GlobalNumber)MinRowsPerProcess * this->Distributed->Comm().Size());
+			maxSize = max(maxSize, (GlobalNumber)CoarseLevelMinRowsPerProcess * this->Distributed->Comm().Size());
 		bool stillNeedToCoarsen = (_automaticNumberOfLevels && nUnknowns > maxSize) || (levelNumber < _nLevels - 1);
 		if (!stillNeedToCoarsen)
 			return false;

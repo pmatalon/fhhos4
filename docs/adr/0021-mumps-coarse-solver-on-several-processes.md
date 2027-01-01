@@ -35,5 +35,16 @@ With `RedistributeCoarseLevels` (program `-redistribute-coarse-levels`, off by d
 be the coarsest is gathered on the process 0, which coarsens it alone and solves its coarsest level there with the
 coarse solver of one process (Eigen's, or MUMPS on that process with `CoarseSolver::MUMPS`): MUMPS on several
 processes and `CoarseSolverMaxRowsPerProcess` are not used. The coarsest matrix that grows with the processes is no
-longer factorized, but the process 0 receives `MinRowsPerProcess` rows per process: the serial step this decision
-avoided, now opt-in, whose cost the cluster measures before it becomes a default. Off, this decision holds.
+longer factorized, but the process 0 receives `CoarseLevelMinRowsPerProcess` rows per process: the serial step this
+decision avoided, now opt-in, whose cost the cluster measures before it becomes a default. Off, this decision holds.
+
+## Amended 2027-01-01: MUMPS on a process per 1000 rows
+
+The library's default R is 1000 (the program's stays 20000, ADR-0008), with `CoarseLevelMinRowsPerProcess` 20 instead of
+50 (the user, after the round of 2026-12-31 in `PERFORMANCE.md`): on 8 nodes, against R = 20000 and 50, setup x0.50-0.88
+and solve x0.43-0.91 from 256 to 1024 processes (times over times; k=2 at 256: solve x1.04), and k=0 at 1024 no longer
+fails in MUMPS; on one node the same. Against 2026-12-26's "one process beat 2 to 4": each root gathers from a group of
+consecutive processes, mostly within a node, not from all of them across the nodes, whose first messages open the
+connections (~1.3 ms per process outside the root's node over InfiniBand) and whose gathers at each solve grow with the
+processes. The coarsest matrix still grows with the processes, and its solves with it: ADR-0026's wall, moved beyond
+1024 processes.

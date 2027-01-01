@@ -22,7 +22,9 @@ The time of the setup and of the solve on a cluster, on up to 1024 processes (MP
   `Solve()`. The best of two runs.
 - **Machine**: nodes of two AMD EPYC 9534 (2 x 64 cores, 768 GB or 1.5 TB), connected by InfiniBand. MPI: one process
   per core, 128 per node. OpenMP: one process on one node, one thread per core.
-- fhhos4 1.6.0, December 2026.
+- fhhos4 1.6.0, December 2026, with its defaults on several processes: `MinRowsPerProcess` 50 and
+  `CoarseSolverMaxRowsPerProcess` 20000, since then `CoarseLevelMinRowsPerProcess` 20 and 1000, faster from 256
+  processes.
 
 ## MPI: weak scaling
 
