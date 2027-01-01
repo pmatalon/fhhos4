@@ -83,8 +83,8 @@ creates its threads at each of MUMPS's small calls, see `PERFORMANCE.md`). Build
   `-redistribute-coarse-levels`, off by default; ADR-0026): where the coarsening on the processes stops, the coarse level, if an h-level, gathered on the
   process 0, which coarsens it on as one process. Before each h-coarsening the loop gives the level its rule
   (`Level::RedistributeCoarseLevel`: `!CoarseLevelNeeded()` of the coarse size on the processes, the same on all of
-  them); if it says stop, the end of `CoarsenInDistributedPasses()` gathers on the process 0, in rank order, the local
-  matrices of the coarse cells (`LocalMatrices::GatherOnRoot()`, their faces in global numbers: the owned faces are
+  them); if it says stop, the end of `CoarsenInDistributedPasses()` gathers on the process 0, in rank order, through the
+  first process of each node (`Level::CoarseLevelGather`, below), the local matrices of the coarse cells (`LocalMatrices::GatherOnRoot()`, their faces in global numbers: the owned faces are
   contiguous in rank order) and their blocks (`GatherRowsOnRoot()`: `A_T_Tc`, `A_T_Fc`, `A_F_Tc` by its transpose,
   the faces and cells in global numbers, no coefficient summed; the other processes keep none), and assembles the
   operator there as on one process (`Ac`, in the precision of the level), instead of `_distributedAc`. The near null
@@ -107,8 +107,15 @@ creates its threads at each of MUMPS's small calls, see `PERFORMANCE.md`). Build
   order, then there, on its communicator alone, `CoarseCorrectionOnTheSameProcesses()` (the compatibility condition of
   the gathered level and the switch of precision, which read its kernel and its precision there; its cycles, or the
   K-cycle's Krylov iterations on it, down to the coarse solve), ec scattered back to the owners of its rows
-  (`GatheredOnRoot::SolveWith()` with a communicator, in the precision of the level); the gather and the scatter are
-  timed as the coarse solve of the gathered level (its cycles time their own phases); the other processes wait. With at
+  (`GatheredOnRoot::SolveWith()` with `Level::CoarseLevelGather`, in the precision of the level); the gather and the
+  scatter are timed as the coarse solve of the gathered level (its cycles time their own phases); the other processes
+  wait. The gathers of the setup and of each visit go in two hops (`GatherOnRootByNodes`, `Communicator.h`, made by
+  the level that gathers, kept for its visits): within each group of consecutive processes of a node onto its first
+  process, then from those to the process 0, which exchanges with one process per node instead of all of them (fewer
+  messages, and fewer connections to open on the networks that open them at the first message). The groups are runs
+  of consecutive ranks (`MPI_Comm_split_type()` by node, then split where the ranks have a gap), so the values arrive
+  in rank order as with `Communicator::GatherV()`: the results are those of a gather in one hop, whatever the mapping
+  of the processes onto the nodes (a round-robin one makes groups of one process, the gather in one hop). With at
   most `MatrixMaxSizeForCoarsestLevel` rows the gathered level stays the coarsest there too. A p-level where the
   coarsening stops, or a stop the rule doesn't predict (the aggregation of the next level stalled), keeps the coarsest
   level on the processes.
@@ -192,7 +199,8 @@ same solution, more levels, as many on all the processes, a few more iterations 
 solve of the gathered level, against the same depth on the processes), symmetric, non-symmetric, singular, V and K
 (with and without its rule), mixed precision, an empty first process, bit for bit from run to run in `OnFixedNThreads`;
 `CoarseLevelsOnRootWithNearNullSpace`: the same under the level of 3 near null space functions, singular too;
-`GatherAndScatterOnRoot`: `GatheredOnRoot::SolveWith()` in rank order);
+`GatherAndScatterOnRoot`: `GatheredOnRoot::SolveWith()` in rank order, by `Communicator` and by
+`GatherOnRootByNodes`, its groups those of the nodes and forced to 2 and 1 processes, several groups on one node);
 `ctest -R ProgramMPI` (the program under `mpiexec`, L2 errors; 3D k=2 also the iterations of one process; 3D k=0
 `-uamg-nonsym` its 28 iterations on 4 processes, 200 without the l1 terms of the scalar sweeps, and in
 `-reproducibility on-any-nthreads`; MUMPS refused in a reproducible mode; `ProgramMPI_PartitionCache_*`: a partition written,

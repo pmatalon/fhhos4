@@ -72,12 +72,13 @@ public:
 
 	// The same for any vector of precision T, without a matrix: b, the rows of this process; on the root of group,
 	// solve(all), all the rows gathered in rank order; its result scattered back, the rows of each process to it (also
-	// the coarse correction of a level gathered on the process 0, Multigrid::CoarseCorrection()). Collective on group.
-	template <typename T, class Solve>
-	static VectorOf<T> SolveWith(const Communicator& group, const VectorOf<T>& b, Solve solve)
+	// the coarse correction of a level gathered on the process 0, Multigrid::CoarseCorrection(), group a
+	// GatherOnRootByNodes). Collective on group.
+	template <typename T, class Group, class Solve>
+	static VectorOf<T> SolveWith(const Group& group, const VectorOf<T>& b, Solve solve)
 	{
-		vector<int> rows; // of each process, on the root
-		vector<T> all = group.GatherV(vector<T>(b.data(), b.data() + b.rows()), 0, &rows);
+		typename Group::Counts rows; // of each process, on the root
+		vector<T> all = group.GatherV(vector<T>(b.data(), b.data() + b.rows()), &rows);
 		if (group.IsRoot())
 		{
 			VectorOf<T> x = solve(Eigen::Map<const VectorOf<T>>(all.data(), all.size()));

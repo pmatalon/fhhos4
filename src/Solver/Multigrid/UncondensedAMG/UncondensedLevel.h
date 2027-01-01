@@ -645,13 +645,16 @@ public:
 		_coarseFaceMap = passFaceMap;
 		phase.Switch(SetupTimes::CoarseOperators);
 		_coarseLevelRedistributed = this->RedistributeCoarseLevel && this->RedistributeCoarseLevel(_coarseFaceMap->GlobalSize * fbs);
+		this->CoarseLevelGather.reset();
 		if (_coarseLevelRedistributed)
 		{
 			// The coarse level gathered on the process 0: the local matrices of the coarse cells of all the processes,
 			// its operator assembled there from them as on one process (in precision T, the sums in double), in the
 			// global numbering of the coarse faces
 			const Communicator& comm = *_coarseFaceMap->Comm;
-			LocalOp->Next.GatherOnRoot(LocalOp->Current, *_coarseFaceMap);
+			this->CoarseLevelGather = make_unique<GatherOnRootByNodes>(comm);
+			const GatherOnRootByNodes& gather = *this->CoarseLevelGather;
+			LocalOp->Next.GatherOnRoot(LocalOp->Current, *_coarseFaceMap, gather);
 			// Its blocks too, what its coarsening there reads (the cells in the same rank order, the faces and the
 			// cells numbered globally; A_F_Tc by its transpose, the rows of the cells, whose coefficients are on their
 			// owner only); on the other processes, none (the coarse level there: its faces, the layout of its vectors)
@@ -660,10 +663,10 @@ public:
 			auto globalFace = [&faces, fbs](BigNumber j) { return faces.Global(j / fbs) * fbs + j % fbs; };
 			GlobalNumber nCoarseCells = cells.GlobalSize;
 			if (UsesCellBlocks())
-				this->A_T_Tc = GatherRowsOnRoot(comm, this->A_T_Tc, nCoarseCells * _cellBlockSize, [&cells, this](BigNumber j) { return cells.Begin * _cellBlockSize + j; });
-			this->A_T_Fc = GatherRowsOnRoot(comm, this->A_T_Fc, faces.GlobalSize * fbs, globalFace);
+				this->A_T_Tc = GatherRowsOnRoot(gather, this->A_T_Tc, nCoarseCells * _cellBlockSize, [&cells, this](BigNumber j) { return cells.Begin * _cellBlockSize + j; });
+			this->A_T_Fc = GatherRowsOnRoot(gather, this->A_T_Fc, faces.GlobalSize * fbs, globalFace);
 			if (!Symmetric)
-				this->A_F_Tc = SparseMatrixOps::Transpose(GatherRowsOnRoot(comm, SparseMatrixOps::Transpose(this->A_F_Tc), faces.GlobalSize * fbs, globalFace));
+				this->A_F_Tc = SparseMatrixOps::Transpose(GatherRowsOnRoot(gather, SparseMatrixOps::Transpose(this->A_F_Tc), faces.GlobalSize * fbs, globalFace));
 			CollectiveCheck(comm, [&]()
 			{
 				if (!comm.IsRoot())
@@ -1036,11 +1039,11 @@ public:
 		LocalOp->Assembled = &this->Ac;
 	}
 
-	// The rows of M of all the processes of comm, in rank order, on its process 0, their columns made global by
-	// globalColumn(j) (nCols columns in all): the matrix of all of them there (no coefficient summed: its values exact);
-	// empty on the others. Collective.
+	// The rows of M of all the processes of the communicator of gather, in rank order, on its process 0, their columns
+	// made global by globalColumn(j) (nCols columns in all): the matrix of all of them there (no coefficient summed: its
+	// values exact); empty on the others. Collective.
 	template <class GlobalColumn>
-	static SparseMatrix GatherRowsOnRoot(const Communicator& comm, const SparseMatrix& M, GlobalNumber nCols, GlobalColumn globalColumn)
+	static SparseMatrix GatherRowsOnRoot(const GatherOnRootByNodes& gather, const SparseMatrix& M, GlobalNumber nCols, GlobalColumn globalColumn)
 	{
 		vector<int> rowNonZeros(M.rows());
 		vector<GlobalNumber> columns;
@@ -1054,10 +1057,10 @@ public:
 				rowNonZeros[i]++;
 			}
 		}
-		vector<int> allRowNonZeros = comm.GatherV(rowNonZeros);
-		vector<GlobalNumber> allColumns = comm.GatherV(columns);
-		vector<double> allValues = comm.GatherV(values);
-		if (!comm.IsRoot())
+		vector<int> allRowNonZeros = gather.GatherV(rowNonZeros);
+		vector<GlobalNumber> allColumns = gather.GatherV(columns);
+		vector<double> allValues = gather.GatherV(values);
+		if (!gather.IsRoot())
 			return SparseMatrix();
 		vector<Eigen::Triplet<double, SparseMatrixIndex>> coefficients;
 		coefficients.reserve(allValues.size());

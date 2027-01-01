@@ -41,6 +41,9 @@ public:
 	// coarse level, of nUnknowns rows (of all the processes), is to be gathered on the process 0 (Redistributed). Null:
 	// never.
 	function<bool(GlobalNumber nUnknowns)> RedistributeCoarseLevel;
+	// Its coarse level gathered on the process 0: the gathers there and the scatters back, through the first process of
+	// each node. Null otherwise.
+	unique_ptr<GatherOnRootByNodes> CoarseLevelGather;
 	// Gathered on the process 0 by the finer level (Multigrid::RedistributeCoarseLevels): its operator there only, a
 	// level of one process (IsDistributed() false) in the global numbering of the coarse vectors of the finer level,
 	// coarsened further there as on one process if it is too large; none on the other processes, whose coarsest level

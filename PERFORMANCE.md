@@ -2843,7 +2843,10 @@ fewer bytes read, not more parallelism.
      `CoarseMatrixMaxRows`. First, the cluster at 2048 and 4096 processes (16 and 32 nodes, mediumq) at the new
      defaults, whether the doubling holds; k=1 there needs n=203 and 256, beyond the n=202 that GMSH fails to partition
      (item 5). A gather in two stages (within each node, then the nodes' first processes to rank 0) would open 7
-     connections instead of 896 at 1024: the gathers of stage 2 in small. Stage 2 leaves the setup's growth (x2.8-4.9
+     connections instead of 896 at 1024: the gathers of stage 2 in small. Done 2027-01-01 for the switch's gathers
+     (`GatherOnRootByNodes`, the same values in the same order: bit for bit), not measured: the next round, the switch
+     at 1024 against stage 0 (its setup's excess, 0.85-1.11 s, and its visits' gather and scatter, 1.53 ms), and the
+     split by node it adds to the setup (57 ms at 1024 in `gather_latency`). Stage 2 leaves the setup's growth (x2.8-4.9
      from 128 to 1024): mostly levels 0 and 1 (item 3), the factorization 3-23%.
   3. A second setup in the same processes (the connections open): what the default, R = 1000 and the switch cost then,
      and whether level 1's setup at 1024 (0.74 s on 1024 x 1 against 0.32 s on 128 x 8, the setup's gap to the hybrid)

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <numeric>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -190,23 +191,26 @@ public:
 		return all;
 	}
 
-	// The concatenation of the vectors of all the processes, in rank order, on the process root (empty on the others);
-	// counts: the size of each, on root, if not null
+	// Of GatherV(), for ScatterV(): the size of the vector of each process, on the process 0
+	using Counts = vector<int>;
+
+	// The concatenation of the vectors of all the processes, in rank order, on the process 0 (empty on the others);
+	// counts: the size of each, there, if not null
 	template <class T>
-	vector<T> GatherV(const vector<T>& local, int root = 0, vector<int>* counts = nullptr) const
+	vector<T> GatherV(const vector<T>& local, Counts* counts = nullptr) const
 	{
 		static_assert(is_trivially_copyable_v<T>);
 #ifdef MPI_ENABLED
 		if (_size > 1)
 		{
 			int bytes = Bytes<T>(local.size());
-			vector<int> sizes(_rank == root ? _size : 0);
-			MPI_Gather(&bytes, 1, MPI_INT, sizes.data(), 1, MPI_INT, root, _comm);
+			vector<int> sizes(_rank == 0 ? _size : 0);
+			MPI_Gather(&bytes, 1, MPI_INT, sizes.data(), 1, MPI_INT, 0, _comm);
 			vector<int> displacements(sizes.size() + 1, 0);
 			for (size_t r = 0; r < sizes.size(); r++)
 				displacements[r + 1] = displacements[r] + sizes[r];
 			vector<T> all(displacements.back() / sizeof(T));
-			MPI_Gatherv(local.data(), bytes, MPI_BYTE, all.data(), sizes.data(), displacements.data(), MPI_BYTE, root, _comm);
+			MPI_Gatherv(local.data(), bytes, MPI_BYTE, all.data(), sizes.data(), displacements.data(), MPI_BYTE, 0, _comm);
 			if (counts)
 			{
 				counts->resize(sizes.size());
@@ -221,10 +225,10 @@ public:
 		return local;
 	}
 
-	// The other way around: counts[r] values of all, in rank order, to the process r, from the process root (all and
+	// The other way around: counts[r] values of all, in rank order, to the process r, from the process 0 (all and
 	// counts read there only); returns the count values of this process
 	template <class T>
-	vector<T> ScatterV(const vector<T>& all, const vector<int>& counts, size_t count, int root = 0) const
+	vector<T> ScatterV(const vector<T>& all, const Counts& counts, size_t count) const
 	{
 		static_assert(is_trivially_copyable_v<T>);
 		vector<T> local(count);
@@ -232,7 +236,7 @@ public:
 		if (_size > 1)
 		{
 			vector<int> sizes, displacements;
-			if (_rank == root)
+			if (_rank == 0)
 			{
 				sizes.resize(_size);
 				displacements.assign(_size, 0);
@@ -243,7 +247,7 @@ public:
 						displacements[r] = displacements[r - 1] + sizes[r - 1];
 				}
 			}
-			MPI_Scatterv(all.data(), sizes.data(), displacements.data(), MPI_BYTE, local.data(), Bytes<T>(count), MPI_BYTE, root, _comm);
+			MPI_Scatterv(all.data(), sizes.data(), displacements.data(), MPI_BYTE, local.data(), Bytes<T>(count), MPI_BYTE, 0, _comm);
 			return local;
 		}
 #endif
@@ -406,6 +410,100 @@ private:
 			static_assert(sizeof(T) == 0, "Communicator: unsupported type");
 	}
 #endif
+};
+
+// Communicator::GatherV() and ScatterV() in two hops: within each group of consecutive processes of a node, onto its
+// first process, then between those and the process 0. The process 0 exchanges with one process per node instead of
+// all of them: fewer messages at each gather, and fewer connections to open (with some networks, the first message
+// between two processes opens their connection). The values in rank order on the process 0, as with GatherV(): the
+// groups are runs of consecutive ranks (one per node with the usual mapping of consecutive ranks onto a node; a
+// process alone with a round-robin mapping, the gather of Communicator then). Owns its communicators: collective
+// construction and destruction on the processes of comm.
+class GatherOnRootByNodes
+{
+private:
+	Communicator _comm;
+	Communicator _group; // the processes of the group of this one
+	Communicator _roots; // the first processes of the groups, on them only
+#ifdef MPI_ENABLED
+	MPI_Comm _groupComm = MPI_COMM_NULL;
+	MPI_Comm _rootsComm = MPI_COMM_NULL;
+#endif
+
+public:
+	// Of GatherV(), for ScatterV(): how many values came from where
+	struct Counts
+	{
+		// On the first process of each group (the first hop): from each process of the group
+		Communicator::Counts FromEachProcessOfTheGroup;
+		// On the process 0 (the second hop): from the first process of each group, the values of its group
+		Communicator::Counts FromEachGroup;
+	};
+
+	// groupSize: 0, the groups of the nodes; otherwise groupSize consecutive ranks each, whatever the nodes (the tests:
+	// several groups on one node)
+	explicit GatherOnRootByNodes(const Communicator& comm, [[maybe_unused]] int groupSize = 0)
+		: _comm(comm)
+	{
+#ifdef MPI_ENABLED
+		if (!comm.IsDistributed())
+			return; // _group and _roots: this process alone
+		if (groupSize > 0)
+			MPI_Comm_split(comm.Comm(), comm.Rank() / groupSize, comm.Rank(), &_groupComm);
+		else
+		{
+			// The processes of the node (by rank), split into runs of consecutive ranks: rank - node rank is the same
+			// along a run and larger after a gap
+			MPI_Comm node;
+			MPI_Comm_split_type(comm.Comm(), MPI_COMM_TYPE_SHARED, comm.Rank(), MPI_INFO_NULL, &node);
+			int nodeRank;
+			MPI_Comm_rank(node, &nodeRank);
+			MPI_Comm_split(node, comm.Rank() - nodeRank, comm.Rank(), &_groupComm);
+			MPI_Comm_free(&node);
+		}
+		_group = Communicator(_groupComm);
+		MPI_Comm_split(comm.Comm(), _group.IsRoot() ? 0 : MPI_UNDEFINED, comm.Rank(), &_rootsComm);
+		if (_rootsComm != MPI_COMM_NULL)
+			_roots = Communicator(_rootsComm);
+#endif
+	}
+
+	GatherOnRootByNodes(const GatherOnRootByNodes&) = delete;
+	GatherOnRootByNodes& operator=(const GatherOnRootByNodes&) = delete;
+
+	~GatherOnRootByNodes()
+	{
+#ifdef MPI_ENABLED
+		if (Communicator::Finalized())
+			return;
+		if (_rootsComm != MPI_COMM_NULL)
+			MPI_Comm_free(&_rootsComm);
+		if (_groupComm != MPI_COMM_NULL)
+			MPI_Comm_free(&_groupComm);
+#endif
+	}
+
+	bool IsRoot() const { return _comm.IsRoot(); }
+
+	// As Communicator::GatherV()
+	template <class T>
+	vector<T> GatherV(const vector<T>& local, Counts* counts = nullptr) const
+	{
+		vector<T> groupValues = _group.GatherV(local, counts ? &counts->FromEachProcessOfTheGroup : nullptr);
+		if (!_group.IsRoot())
+			return {};
+		return _roots.GatherV(groupValues, counts ? &counts->FromEachGroup : nullptr);
+	}
+
+	// As Communicator::ScatterV(), with the counts of GatherV()
+	template <class T>
+	vector<T> ScatterV(const vector<T>& all, const Counts& counts, size_t count) const
+	{
+		vector<T> groupValues;
+		if (_group.IsRoot())
+			groupValues = _roots.ScatterV(all, counts.FromEachGroup, accumulate(counts.FromEachProcessOfTheGroup.begin(), counts.FromEachProcessOfTheGroup.end(), (size_t)0));
+		return _group.ScatterV(groupValues, counts.FromEachProcessOfTheGroup, count);
+	}
 };
 
 // Runs check() on all the processes of comm: if it throws on one of them, all of them throw (an error on one process

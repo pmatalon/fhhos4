@@ -65,16 +65,17 @@ namespace
 		}
 	};
 
-	// GatheredOnRoot::SolveWith() in precision T, on rows of nOwned rows on each process: the process 0 sees the rows of
-	// each process at their global numbers, in rank order; the result goes back to their owners
-	template <typename T>
-	void ExpectGathersInRankOrder(BigNumber nOwned)
+	// GatheredOnRoot::SolveWith() in precision T through group (a Communicator or a GatherOnRootByNodes of all the
+	// processes), on rows of nOwned rows on each process: the process 0 sees the rows of each process at their global
+	// numbers, in rank order; the result goes back to their owners
+	template <typename T, class Group>
+	void ExpectGathersInRankOrder(const Group& group, BigNumber nOwned)
 	{
 		IndexMap rows(World(), nOwned);
 		VectorOf<T> x(nOwned);
 		for (BigNumber i = 0; i < nOwned; i++)
 			x[i] = T(rows.Begin + i);
-		VectorOf<T> y = GatheredOnRoot::SolveWith<T>(World(), x, [&](const Eigen::Map<const VectorOf<T>>& all)
+		VectorOf<T> y = GatheredOnRoot::SolveWith<T>(group, x, [&](const Eigen::Map<const VectorOf<T>>& all)
 		{
 			EXPECT_EQ(all.rows(), rows.GlobalSize);
 			for (Eigen::Index g = 0; g < all.rows(); g++)
@@ -184,14 +185,24 @@ TEST(DistributedUAMG, CartesianSystem)
 }
 
 // GatheredOnRoot::SolveWith(), the transfers of a coarse level gathered on the process 0 (Multigrid::
-// RedistributeCoarseLevels): in rank order there, back on the owners, in both precisions; with the first process empty
+// RedistributeCoarseLevels): in rank order there, back on the owners, in both precisions; with the first process empty;
+// by the gather of Communicator and in two hops (GatherOnRootByNodes): the groups of the nodes (one here), and the
+// groups forced to 2 processes (several, the last one shorter on 3) and to 1
 TEST(DistributedUAMG, GatherAndScatterOnRoot)
 {
+	GatherOnRootByNodes byNodes(World());
+	GatherOnRootByNodes byTwo(World(), 2);
+	GatherOnRootByNodes byOne(World(), 1);
 	for (bool firstProcessEmpty : { false, true })
 	{
 		BigNumber nOwned = firstProcessEmpty && World().IsRoot() ? 0 : 3 + World().Rank();
-		ExpectGathersInRankOrder<double>(nOwned);
-		ExpectGathersInRankOrder<float>(nOwned);
+		ExpectGathersInRankOrder<double>(World(), nOwned);
+		ExpectGathersInRankOrder<float>(World(), nOwned);
+		for (const GatherOnRootByNodes* gather : { &byNodes, &byTwo, &byOne })
+		{
+			ExpectGathersInRankOrder<double>(*gather, nOwned);
+			ExpectGathersInRankOrder<float>(*gather, nOwned);
+		}
 	}
 }
 

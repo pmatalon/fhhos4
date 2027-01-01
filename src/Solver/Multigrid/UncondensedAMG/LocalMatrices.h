@@ -524,12 +524,11 @@ public:
 	}
 
 	// The local matrices of all the processes of the communicator of faces (the local faces of those of local: owned,
-	// then ghosts), in rank order, on its process 0, their faces in global numbers: Assemble() there gives the operator
-	// of all of them in the global numbering (the owned faces of the processes are contiguous in rank order). Unchanged
-	// on the other processes. Collective.
-	void GatherOnRoot(const LocalMatrices& local, const IndexMap& faces)
+	// then ghosts), in rank order, on its process 0 (through gather, made on that communicator), their faces in global
+	// numbers: Assemble() there gives the operator of all of them in the global numbering (the owned faces of the
+	// processes are contiguous in rank order). Unchanged on the other processes. Collective.
+	void GatherOnRoot(const LocalMatrices& local, const IndexMap& faces, const GatherOnRootByNodes& gather)
 	{
-		const Communicator& comm = *faces.Comm;
 		BigNumber nCells = local.NCells();
 		vector<int> nFaces(nCells);
 		for (BigNumber t = 0; t < nCells; ++t)
@@ -538,10 +537,10 @@ public:
 		for (size_t i = 0; i < globalFaces.size(); ++i)
 			globalFaces[i] = faces.Global(local.Faces[i]);
 		size_t nValues = nCells > 0 ? local.ValuesStart[nCells] : 0;
-		vector<int> allNFaces = comm.GatherV(nFaces);
-		vector<GlobalNumber> allFaces = comm.GatherV(globalFaces);
-		vector<double> allValues = comm.GatherV(vector<double>(local._values, local._values + nValues));
-		if (!comm.IsRoot())
+		vector<int> allNFaces = gather.GatherV(nFaces);
+		vector<GlobalNumber> allFaces = gather.GatherV(globalFaces);
+		vector<double> allValues = gather.GatherV(vector<double>(local._values, local._values + nValues));
+		if (!gather.IsRoot())
 			return;
 		Symmetric = local.Symmetric;
 		UninitializedVector<int> cellNFaces(allNFaces.begin(), allNFaces.end());

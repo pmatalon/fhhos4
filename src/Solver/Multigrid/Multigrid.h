@@ -865,14 +865,15 @@ private:
 	}
 
 	// The coarser level gathered on the process 0 (Level::Redistributed): rc gathered there in rank order (the global
-	// numbering of the coarser level), its correction there, with the reductions of that process alone, and ec scattered
-	// back to the owners of its rows; the other processes wait. The gather and the scatter timed as the coarse solve of the
-	// coarser level (whose cycles, if it is not the coarsest there, time their own phases).
+	// numbering of the coarser level; through the first process of each node, Level::CoarseLevelGather), its correction
+	// there, with the reductions of that process alone, and ec scattered back to the owners of its rows; the other
+	// processes wait. The gather and the scatter timed as the coarse solve of the coarser level (whose cycles, if it is
+	// not the coarsest there, time their own phases).
 	template <typename T>
 	void GatheredCoarseCorrection(Level* level, VectorOf<T>& rc, VectorOf<T>& ec, IterationResult& result)
 	{
 		SolveTimes::Scope phase(SolveTimes::CoarseSolve, level->CoarserLevel->Number);
-		ec = GatheredOnRoot::SolveWith<T>(this->Distributed->Comm(), rc, [&](const Eigen::Map<const VectorOf<T>>& allRc)
+		ec = GatheredOnRoot::SolveWith<T>(*level->CoarseLevelGather, rc, [&](const Eigen::Map<const VectorOf<T>>& allRc)
 		{
 			Communicator self;
 			CurrentCommunicator onThisProcess(self);
