@@ -332,13 +332,12 @@ public:
 
 		// The kernels of the levels in double between the finest and the coarsest, as the coarsest's (the levels in single
 		// precision have none: their right-hand sides come from the finest, projected by ExecuteOneIteration()). From a
-		// level gathered on the process 0 (reached there only: the coarsest on the others), normalized on it alone.
-		Communicator self;
-		optional<CurrentCommunicator> onThisProcess;
+		// level redistributed onto fewer processes (reached there only: the coarsest on the others), normalized on them.
+		optional<CurrentCommunicator> onItsProcesses;
 		for (Level* l = this->_fineLevel->CoarserLevel; l && !l->IsCoarsestLevel(); l = l->CoarserLevel)
 		{
 			if (l->Redistributed)
-				onThisProcess.emplace(self);
+				onItsProcesses.emplace(l->FinerLevel->CoarseLevelGather->Targets());
 			UncondensedLevel& uncondensed = dynamic_cast<UncondensedLevel&>(*l);
 			if (!l->InSinglePrecision())
 				uncondensed.Kernel = SingularSolver::Kernel(uncondensed.FaceInterpOfOne, uncondensed.FaceBlockSize(), l->OperatorMatrix->rows(), uncondensed.VectorComponents, l->PolynomialDegree() > 0 ? Functions() : nullptr, FaceNearNullSpaceDoFs());

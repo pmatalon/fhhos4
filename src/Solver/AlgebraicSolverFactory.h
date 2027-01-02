@@ -212,6 +212,8 @@ public:
 		mg->MatrixMaxSizeForCoarsestLevel = args.Solver.MG.MatrixMaxSizeForCoarsestLevel;
 		mg->CoarseLevelMinRowsPerProcess = args.Solver.MG.CoarseLevelMinRowsPerProcess;
 		mg->RedistributeCoarseLevels = args.Solver.MG.RedistributeCoarseLevels;
+		mg->RedistributeCoarseLevelsOnFirstNode = args.Solver.MG.RedistributeCoarseLevelsOnFirstNode;
+		mg->RedistributionGroupSize = args.Solver.MG.RedistributionGroupSize;
 		mg->Cycle = args.Solver.MG.Cycle;
 		mg->WLoops = args.Solver.MG.WLoops;
 		mg->KCycleKrylov = args.Solver.MG.KCycleKrylov;

@@ -82,8 +82,8 @@ creates its threads at each of MUMPS's small calls, see `PERFORMANCE.md`). Build
   `Multigrid::RedistributeCoarseLevels` (`MultigridArguments`; the library's `RedistributeCoarseLevels`, the program's
   `-redistribute-coarse-levels`: on by default in the library, off in the program; ADR-0026): where the coarsening on the processes stops, the coarse level, if an h-level, gathered on the
   process 0, which coarsens it on as one process. Before each h-coarsening the loop gives the level its rule
-  (`Level::RedistributeCoarseLevel`: `!CoarseLevelNeeded()` of the coarse size on the processes, the same on all of
-  them); if it says stop, the end of `CoarsenInDistributedPasses()` gathers on the process 0, in rank order, through the
+  (`Level::RedistributeCoarseLevel`: `!CoarseLevelNeeded()` of the coarse size on the level's processes, the same on
+  all of them, then the transfer, null if not); if it says stop, the end of `CoarsenInDistributedPasses()` gathers on the process 0, in rank order, through the
   first process of each node (`Level::CoarseLevelGather`, below), the local matrices of the coarse cells (`LocalMatrices::GatherOnRoot()`, their faces in global numbers: the owned faces are
   contiguous in rank order) and their blocks (`GatherRowsOnRoot()`: `A_T_Tc`, `A_T_Fc`, `A_F_Tc` by its transpose,
   the faces and cells in global numbers, no coefficient summed; the other processes keep none), and assembles the
@@ -119,6 +119,33 @@ creates its threads at each of MUMPS's small calls, see `PERFORMANCE.md`). Build
   most `MatrixMaxSizeForCoarsestLevel` rows the gathered level stays the coarsest there too. A p-level where the
   coarsening stops, or a stop the rule doesn't predict (the aggregation of the next level stalled), keeps the coarsest
   level on the processes.
+  `Multigrid::RedistributeCoarseLevelsOnFirstNode` (`MultigridArguments`; internal for now, no library parameter nor
+  program option; with `RedistributeCoarseLevels`): at that stop, the coarse level redistributed first onto processes
+  of the node of the process 0, one per node, if it would still be coarsened on them (`CoarseLevelNeeded()` of its rows
+  on as many processes), otherwise onto the process 0 as above. The rule's transfer (`GatherOnRootByNodes`, its groups
+  those of the nodes, or of `Multigrid::RedistributionGroupSize` consecutive ranks: the tests' hook, several groups on
+  one machine) has as targets the first P' processes of the group of the process 0, P' = min(groups, processes of that
+  group) (P' = 1: the process 0, the two hops above, the same results); the group k goes to the target k P' / groups
+  (rounded down), so each target receives consecutive groups in rank order and owns a range of the global numbering,
+  unchanged. Its second hop is split by target (the target, then the first processes of its groups), with the same
+  `GatherV()`, `ScatterV()` and `IsRoot()` (a target): the gathers of the setup and `GatheredOnRoot::SolveWith()` keep
+  their code; it also makes the targets' communicator (`Targets()`), the level's, and owns it (the finer level's
+  `CoarseLevelGather` outlives the coarser levels: `~Level` deletes them first; `~Multigrid` deletes the coarse solver
+  before the levels). On a target, `UncondensedLevelOf::AssembleOnTargets()` builds the level distributed on the
+  targets: its `FaceMap` (owned: the faces of its processes; ghosts: the other faces of its cells, by global number, as
+  `IndexMap` builds them), the gathered local matrices and blocks renumbered into it
+  (`DistributedMatrix::RenumberColumns()`), its operator by `AssembleFromLocalRows<T>()`, as the distributed branch; the finer level keeps
+  `_coarseFaceMap`, the layout on its processes (the columns of its prolongation, the level's `FaceMap` on the
+  processes that don't hold it). The targets coarsen it in distributed passes, their reductions scoped to their
+  communicator, all their exchanges within the node, down to the next stop: the rule again on their processes
+  (`CoarseLevelNeeded()` reads the level's, `Multigrid::ProcessesOf()`), on one node, so onto the process 0.
+  `Level::OnThisProcess()`: whether a process holds a level (not one redistributed onto others). `SetupLevels()` runs
+  stage 1's step at each redistributed level (`underRedistributedLevel()`: `CollectiveCheck` on the finer level's
+  processes, `CurrentCommunicator` of the level's); `GatheredCoarseCorrection()`, `SetupCoarseSolver()` (a coarsest
+  left on the targets, by a stalled aggregation: the distributed coarse solver on their communicator) and
+  `UncondensedAMG::InitializeCoarseSolver()` (the kernels) scope to the targets; the K-cycle rule and the complexities
+  need nothing more (each level's sums on its own processes, reached by all of them). The results depend on the groups,
+  so on the mapping of the processes onto the nodes, unlike stage 1's.
   Mixed precision as on one process: `DistributedMatrixOf<float>` (`Cast<float>()`; the constructions in double
   but `AssembleFromLocalRows<T>()`, its sums in double), `Level::SingleDistributedOperator`/`SingleDistributedP`; the
   finest level's float copy of the caller's matrix, the p-levels' operators in double until the end of the setup, the
@@ -198,9 +225,18 @@ first h-level (a large `CoarseLevelMinRowsPerProcess`), several levels on the pr
 same solution, more levels, as many on all the processes, a few more iterations (the V-cycle, which loses the exact
 solve of the gathered level, against the same depth on the processes), symmetric, non-symmetric, singular, V and K
 (with and without its rule), mixed precision, an empty first process, bit for bit from run to run in `OnFixedNThreads`;
-`CoarseLevelsOnRootWithNearNullSpace`: the same under the level of 3 near null space functions, singular too;
+`CoarseLevelsOnRootWithNearNullSpace`: the same under the level of 3 near null space functions, singular too, then
+`RedistributeCoarseLevelsOnFirstNode` (k = 1) against stage 1 as below; `CoarseLevelsOnTargets`:
+`RedistributeCoarseLevelsOnFirstNode`, the groups forced to 1, 2 and 4 processes (2 targets from 3 processes), against
+stage 1: the redistributed level's operator gathered in rank order equal up to the order of the sums, the same
+solution, the iterations within 2, symmetric, non-symmetric, singular, the K-cycle rule, mixed precision, an empty
+first process, bit for bit from run to run in `OnFixedNThreads`, one target stage 1's results bit for bit (8 processes:
+`mpiexec -n 8`, by hand, two groups per target); `CoarsestLevelOnTargets`: the redistribution at the coarsest level
+(groups of 2, from 3 processes), the coarse solver distributed on the targets, against stage 1: the same levels and
+iterations, symmetric, non-symmetric, singular, mixed precision, the reproducible mode, an empty first process;
 `GatherAndScatterOnRoot`: `GatheredOnRoot::SolveWith()` in rank order, by `Communicator` and by
-`GatherOnRootByNodes`, its groups those of the nodes and forced to 2 and 1 processes, several groups on one node);
+`GatherOnRootByNodes`, its groups those of the nodes and forced to 2 and 1 processes, several groups on one node;
+`GatherAndScatterOnTargets`: onto several targets, each the rows of its processes in rank order);
 `ctest -R ProgramMPI` (the program under `mpiexec`, L2 errors; 3D k=2 also the iterations of one process; 3D k=0
 `-uamg-nonsym` its 28 iterations on 4 processes, 200 without the l1 terms of the scalar sweeps, and in
 `-reproducibility on-any-nthreads`; MUMPS refused in a reproducible mode; `ProgramMPI_PartitionCache_*`: a partition written,

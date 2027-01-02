@@ -38,17 +38,25 @@ public:
 	bool OneKCycleIteration = false; // K-cycle: never a second Krylov iteration on this level (Multigrid::KCycleMinimumOperatorReduction)
 	bool UseGalerkinOperator = false;
 	// Set by Multigrid (RedistributeCoarseLevels) on a level on several processes, before its coarsening: whether its
-	// coarse level, of nUnknowns rows (of all the processes), is to be gathered on the process 0 (Redistributed). Null:
-	// never.
-	function<bool(GlobalNumber nUnknowns)> RedistributeCoarseLevel;
-	// Its coarse level gathered on the process 0: the gathers there and the scatters back, through the first process of
-	// each node. Null otherwise.
+	// coarse level, of nUnknowns rows (of all the processes of comm, those of this level), is to be redistributed onto
+	// fewer processes (Redistributed), and if so the transfer onto them (CoarseLevelGather); null: not redistributed.
+	// Null: never.
+	function<unique_ptr<GatherOnRootByNodes>(const Communicator& comm, GlobalNumber nUnknowns)> RedistributeCoarseLevel;
+	// Its coarse level redistributed: the gathers onto its processes, the targets (the process 0, or processes of its
+	// node), and the scatters back, through the first process of each node. Null otherwise.
 	unique_ptr<GatherOnRootByNodes> CoarseLevelGather;
-	// Gathered on the process 0 by the finer level (Multigrid::RedistributeCoarseLevels): its operator there only, a
-	// level of one process (IsDistributed() false) in the global numbering of the coarse vectors of the finer level,
-	// coarsened further there as on one process if it is too large; none on the other processes, whose coarsest level
-	// it is.
+	// Redistributed by the finer level onto fewer processes (Multigrid::RedistributeCoarseLevels), the targets of its
+	// CoarseLevelGather, in the global numbering of the coarse vectors of the finer level: on the process 0, a level of
+	// one process (IsDistributed() false), coarsened further there as on one process if it is too large; on several
+	// (Multigrid::RedistributeCoarseLevelsOnFirstNode), a level distributed on them, coarsened further there. No
+	// operator on the other processes, whose coarsest level it is.
 	bool Redistributed = false;
+
+	// Whether this process holds the level: all of them but one redistributed onto other processes
+	bool OnThisProcess() const
+	{
+		return !this->Redistributed || this->FinerLevel->CoarseLevelGather->IsRoot();
+	}
 private:
 	SparseMatrix _galerkinOperator;
 
@@ -285,7 +293,7 @@ private:
 			Parallel::SetZero(vectors.KrylovW, n);
 		}
 		Parallel::SetZero(vectors.Residual, n);
-		if (CoarserLevel->Redistributed) // gathered on the process 0: rc and ec, the rows of this process, sized by the transfers
+		if (CoarserLevel->Redistributed) // redistributed onto fewer processes: rc and ec, the rows of this process, sized by the transfers
 			return;
 		BigNumber nCoarse = CoarserLevel->LocalRows();
 		Parallel::SetZero(vectors.CoarseResidual, nCoarse);
@@ -328,7 +336,7 @@ public:
 			return this->SingleOperatorMatrix->nonZeros();
 		if (this->SingleBlockOperator)
 			return this->SingleBlockOperator->NonZeros();
-		return 0; // a level gathered on the process 0 (Redistributed), on the other processes
+		return 0; // a level redistributed onto other processes (Redistributed)
 	}
 
 	// The bytes of the values of the operator (of all the processes), in the precision of the level. Not the indices:
@@ -389,10 +397,10 @@ public:
 		else
 		{
 			SetupTimes::Scope phase(SetupTimes::CoarseOperators, this->FinerLevel->Number); // as in the coarsening of the finer level
-			if (this->Redistributed) // assembled by the finer level, on the process 0 only
+			if (this->Redistributed) // assembled by the finer level, on its processes only
 			{
 				if (this->OperatorMatrix || this->SingleOperatorMatrix)
-					Utils::Log() << "\t\tGathered operator   : " << OperatorInfo() << ", on the process 0" << endl;
+					Utils::Log() << "\t\tGathered operator   : " << OperatorInfo() << (this->IsDistributed() ? "" : ", on the process 0") << endl;
 			}
 			else
 			{

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <numeric>
 #include <string>
 #include <thread>
@@ -419,15 +420,24 @@ private:
 // groups are runs of consecutive ranks (one per node with the usual mapping of consecutive ranks onto a node; a
 // process alone with a round-robin mapping, the gather of Communicator then). Owns its communicators: collective
 // construction and destruction on the processes of comm.
+// Or onto several targets (a coarse level redistributed onto the processes of the node of the process 0,
+// Multigrid::RedistributeCoarseLevelsOnFirstNode): the first nTargets processes of the group of the process 0, one per
+// group at most; the group k onto the target k nTargets / groups (rounded down), so that each target receives
+// consecutive groups, the values of their processes in rank order, and the targets in rank order hold all of them in
+// rank order. A target other than the process 0 is not the first process of its group: each process is in one
+// communicator of the second hop.
 class GatherOnRootByNodes
 {
 private:
 	Communicator _comm;
-	Communicator _group; // the processes of the group of this one
-	Communicator _roots; // the first processes of the groups, on them only
+	Communicator _group;     // the processes of the group of this one
+	Communicator _secondHop; // on a target and the first processes of its groups, them (the target first)
+	Communicator _targets;   // on the targets, them (one: the process 0 alone)
+	bool _isTarget;
 #ifdef MPI_ENABLED
 	MPI_Comm _groupComm = MPI_COMM_NULL;
-	MPI_Comm _rootsComm = MPI_COMM_NULL;
+	MPI_Comm _secondHopComm = MPI_COMM_NULL;
+	MPI_Comm _targetsComm = MPI_COMM_NULL;
 #endif
 
 public:
@@ -436,14 +446,17 @@ public:
 	{
 		// On the first process of each group (the first hop): from each process of the group
 		Communicator::Counts FromEachProcessOfTheGroup;
-		// On the process 0 (the second hop): from the first process of each group, the values of its group
+		// On a target (the second hop): from the first process of each of its groups, the values of its group; on a target
+		// other than the process 0, first its own count, 0
 		Communicator::Counts FromEachGroup;
 	};
 
 	// groupSize: 0, the groups of the nodes; otherwise groupSize consecutive ranks each, whatever the nodes (the tests:
-	// several groups on one node)
-	explicit GatherOnRootByNodes(const Communicator& comm, [[maybe_unused]] int groupSize = 0)
-		: _comm(comm)
+	// several groups on one node). ontoTargets(nTargets): whether to gather onto nTargets = min(groups, processes of the
+	// group of the process 0) targets instead of the process 0 alone, asked if nTargets > 1 (the same answer on all the
+	// processes); null: the process 0.
+	explicit GatherOnRootByNodes(const Communicator& comm, [[maybe_unused]] int groupSize = 0, [[maybe_unused]] const function<bool(int nTargets)>& ontoTargets = nullptr)
+		: _comm(comm), _isTarget(comm.IsRoot())
 	{
 #ifdef MPI_ENABLED
 		if (!comm.IsDistributed())
@@ -462,9 +475,24 @@ public:
 			MPI_Comm_free(&node);
 		}
 		_group = Communicator(_groupComm);
-		MPI_Comm_split(comm.Comm(), _group.IsRoot() ? 0 : MPI_UNDEFINED, comm.Rank(), &_rootsComm);
-		if (_rootsComm != MPI_COMM_NULL)
-			_roots = Communicator(_rootsComm);
+		// The groups are runs of consecutive ranks, numbered by their first processes' ranks: that of the process 0 holds
+		// the ranks its processes have in it
+		int nGroups = comm.Sum(_group.IsRoot() ? 1 : 0);
+		int nTargets = min(nGroups, comm.Max(comm.Rank() == _group.Rank() ? _group.Size() : 0));
+		if (nTargets > 1 && !(ontoTargets && ontoTargets(nTargets)))
+			nTargets = 1;
+		_isTarget = comm.Rank() < nTargets;
+		int groupNumber = comm.ExclusiveScan(_group.IsRoot() ? 1 : 0); // on the first processes of the groups
+		int target = _group.IsRoot() ? (int)((int64_t)groupNumber * nTargets / nGroups) : (_isTarget ? comm.Rank() : MPI_UNDEFINED);
+		MPI_Comm_split(comm.Comm(), target, comm.Rank(), &_secondHopComm);
+		if (_secondHopComm != MPI_COMM_NULL)
+			_secondHop = Communicator(_secondHopComm);
+		if (nTargets > 1)
+		{
+			MPI_Comm_split(comm.Comm(), _isTarget ? 0 : MPI_UNDEFINED, comm.Rank(), &_targetsComm);
+			if (_isTarget)
+				_targets = Communicator(_targetsComm);
+		}
 #endif
 	}
 
@@ -476,32 +504,38 @@ public:
 #ifdef MPI_ENABLED
 		if (Communicator::Finalized())
 			return;
-		if (_rootsComm != MPI_COMM_NULL)
-			MPI_Comm_free(&_rootsComm);
+		if (_targetsComm != MPI_COMM_NULL)
+			MPI_Comm_free(&_targetsComm);
+		if (_secondHopComm != MPI_COMM_NULL)
+			MPI_Comm_free(&_secondHopComm);
 		if (_groupComm != MPI_COMM_NULL)
 			MPI_Comm_free(&_groupComm);
 #endif
 	}
 
-	bool IsRoot() const { return _comm.IsRoot(); }
+	// Whether this process is a target, where the values arrive (with one, the process 0)
+	bool IsRoot() const { return _isTarget; }
 
-	// As Communicator::GatherV()
+	// On a target: the targets, in rank order
+	const Communicator& Targets() const { return _targets; }
+
+	// As Communicator::GatherV(), onto the targets
 	template <class T>
 	vector<T> GatherV(const vector<T>& local, Counts* counts = nullptr) const
 	{
 		vector<T> groupValues = _group.GatherV(local, counts ? &counts->FromEachProcessOfTheGroup : nullptr);
-		if (!_group.IsRoot())
+		if (!_group.IsRoot() && !_isTarget)
 			return {};
-		return _roots.GatherV(groupValues, counts ? &counts->FromEachGroup : nullptr);
+		return _secondHop.GatherV(groupValues, counts ? &counts->FromEachGroup : nullptr);
 	}
 
-	// As Communicator::ScatterV(), with the counts of GatherV()
+	// As Communicator::ScatterV(), from the targets, with the counts of GatherV()
 	template <class T>
 	vector<T> ScatterV(const vector<T>& all, const Counts& counts, size_t count) const
 	{
 		vector<T> groupValues;
-		if (_group.IsRoot())
-			groupValues = _roots.ScatterV(all, counts.FromEachGroup, accumulate(counts.FromEachProcessOfTheGroup.begin(), counts.FromEachProcessOfTheGroup.end(), (size_t)0));
+		if (_group.IsRoot() || _isTarget)
+			groupValues = _secondHop.ScatterV(all, counts.FromEachGroup, accumulate(counts.FromEachProcessOfTheGroup.begin(), counts.FromEachProcessOfTheGroup.end(), (size_t)0));
 		return _group.ScatterV(groupValues, counts.FromEachProcessOfTheGroup, count);
 	}
 };

@@ -63,6 +63,8 @@ struct MultigridArguments
 	int MatrixMaxSizeForCoarsestLevel = 1000;
 	int CoarseLevelMinRowsPerProcess = 50; // -coarse-level-min-rows-per-proc: on several processes (Multigrid::CoarseLevelMinRowsPerProcess)
 	bool RedistributeCoarseLevels = false; // -redistribute-coarse-levels: on several processes, the coarse levels on the process 0 (Multigrid::RedistributeCoarseLevels)
+	bool RedistributeCoarseLevelsOnFirstNode = false; // internal for now (no option): Multigrid::RedistributeCoarseLevelsOnFirstNode
+	int RedistributionGroupSize = 0; // internal, the tests' (Multigrid::RedistributionGroupSize)
 	CycleType Cycle = CycleType::V;
 	int WLoops = 1;
 	KrylovMethod KCycleKrylov = KrylovMethod::FCG; // GCR under -s gcr (ApplyProgramArgumentDefaults)

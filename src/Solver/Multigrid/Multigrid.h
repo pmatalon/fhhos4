@@ -56,6 +56,13 @@ public:
 	// (CoarseCorrection()). Off: the coarsest level on all the processes, solved by MUMPS (ADR-0021), or gathered on the
 	// process 0 by the coarse solver in the reproducible modes (ADR-0024).
 	bool RedistributeCoarseLevels = false;
+	// With RedistributeCoarseLevels, on several nodes: the coarse level redistributed first onto processes of the node of
+	// the process 0, one per node (the groups of GatherOnRootByNodes), if it would still be coarsened on them
+	// (CoarseLevelNeeded()), and coarsened further there in distributed passes, all their exchanges within the node, down
+	// to the next redistribution, onto the process 0. RedistributionGroupSize: the groups, 0 those of the nodes, otherwise
+	// that many consecutive ranks (the tests: several groups on one machine).
+	bool RedistributeCoarseLevelsOnFirstNode = false;
+	int RedistributionGroupSize = 0;
 	bool UseGalerkinOperator = false;
 	SmootherType PreSmoother = SmootherType::BlockGaussSeidel;
 	SmootherType PostSmoother = SmootherType::BackwardBlockGaussSeidel;
@@ -125,6 +132,12 @@ public:
 		return _nLevels;
 	}
 
+	// After the setup: the finest level, then its CoarserLevel... (the tests)
+	Level* FineLevel() const
+	{
+		return _fineLevel;
+	}
+
 	void Setup(const SparseMatrix& A) override
 	{
 		IterativeSolver::Setup(A);
@@ -173,8 +186,8 @@ private:
 		bool redistribute = this->RedistributeCoarseLevels && distributedA && distributedA->Comm().IsDistributed();
 
 
-		// Creation of the coarse levels, until one gathered on the process 0 (Level::Redistributed): its coarser levels
-		// below
+		// Creation of the coarse levels, until one redistributed onto fewer processes (Level::Redistributed): its coarser
+		// levels below
 		auto createCoarseLevels = [&]()
 		{
 			while (CoarseLevelNeeded(currentLevel, levelNumber))
@@ -186,11 +199,23 @@ private:
 				{
 					if (this->NumberOfMeshes == 0 || numberOfMeshes < this->NumberOfMeshes)
 					{
-						// The coarse level gathered on the process 0 if it is the coarsest, by the rule of this loop: the same
-						// decision on all the processes (the size of the coarse level is that of all of them)
+						// The coarse level redistributed if it is the coarsest on the processes of this level, by the rule of
+						// this loop: the same decision on all of them (the size of the coarse level is that of all of them).
+						// Onto the process 0, or first onto the processes of its node (RedistributeCoarseLevelsOnFirstNode) if
+						// it would still be coarsened on them.
 						currentLevel->RedistributeCoarseLevel = nullptr;
 						if (redistribute)
-							currentLevel->RedistributeCoarseLevel = [this, levelNumber, degree = currentLevel->PolynomialDegree()](GlobalNumber nUnknowns) { return !CoarseLevelNeeded(nUnknowns, degree, levelNumber + 1, true); };
+						{
+							currentLevel->RedistributeCoarseLevel = [this, levelNumber, degree = currentLevel->PolynomialDegree()](const Communicator& comm, GlobalNumber nUnknowns) -> unique_ptr<GatherOnRootByNodes>
+							{
+								if (CoarseLevelNeeded(nUnknowns, degree, levelNumber + 1, comm.Size()))
+									return nullptr;
+								function<bool(int)> ontoTargets;
+								if (this->RedistributeCoarseLevelsOnFirstNode)
+									ontoTargets = [this, nUnknowns, degree, levelNumber](int nTargets) { return CoarseLevelNeeded(nUnknowns, degree, levelNumber + 1, nTargets); };
+								return make_unique<GatherOnRootByNodes>(comm, this->RedistributionGroupSize, ontoTargets);
+							};
+						}
 						// Mesh coarsening
 						currentLevel->CoarsenMesh(this->H_CS, this->FaceCoarseningStgy, this->BdryFaceCollapsing, this->CoarseningFactor, noCoarserMeshProvided, coarsestPossibleMeshReached);
 
@@ -358,19 +383,29 @@ private:
 		createCoarseLevels();
 		if (currentLevel->Redistributed)
 		{
-			// The levels under the one gathered on the process 0 coarsened and set up there, as on one process (the flat
-			// passes, the smoothers, the coarse solver), with its reductions alone, until MatrixMaxSizeForCoarsestLevel
-			// (CoarseLevelNeeded()); the other processes stop at it. Its errors raised on all the processes, the levels
-			// counted on all (those of the process 0).
-			const Communicator& comm = this->Distributed->Comm();
-			CollectiveCheck(comm, [&]()
+			// The levels under one redistributed onto fewer processes coarsened and set up on them, with their reductions
+			// alone (the passes' decisions, Chebyshev's estimate, the logs' sums): on the process 0 as on one process (the
+			// flat passes, the smoothers, the coarse solver) until MatrixMaxSizeForCoarsestLevel; on several, in
+			// distributed passes until the next redistribution (CoarseLevelNeeded()), the same again under it. The other
+			// processes stop at it. The errors raised on all the processes of the finer level, the levels counted on all
+			// (those of the process 0, the most).
+			function<void(const Communicator&)> underRedistributedLevel = [&](const Communicator& finerProcesses)
 			{
-				Communicator self;
-				CurrentCommunicator onThisProcess(self);
-				createCoarseLevels();
-				setupCoarsestLevel();
-			});
-			_nLevels = comm.Max(levelNumber + 1);
+				CollectiveCheck(finerProcesses, [&]()
+				{
+					Communicator self;
+					const Communicator& processes = currentLevel->OnThisProcess() ? currentLevel->FinerLevel->CoarseLevelGather->Targets() : self;
+					CurrentCommunicator onItsProcesses(processes);
+					Level* redistributed = currentLevel;
+					createCoarseLevels();
+					if (currentLevel != redistributed && currentLevel->Redistributed)
+						underRedistributedLevel(processes);
+					else
+						setupCoarsestLevel();
+				});
+			};
+			underRedistributedLevel(this->Distributed->Comm());
+			_nLevels = this->Distributed->Comm().Max(levelNumber + 1);
 		}
 		else
 		{
@@ -384,7 +419,7 @@ private:
 		if (this->Cycle == CycleType::K && this->KCycleMinimumOperatorReduction > 0)
 		{
 			// Each level's bytes once (those of the levels on several processes: a sum over them), the next one's finer
-			// bytes: the levels under one gathered on the process 0 there only, without reductions
+			// bytes: the levels under a redistributed one on its processes only, the sums over them
 			double finerBytes = this->_fineLevel->OperatorBytes();
 			for (Level* level = this->_fineLevel->CoarserLevel; level && !level->IsCoarsestLevel(); level = level->CoarserLevel)
 			{
@@ -458,40 +493,56 @@ protected:
 		Utils::Log() << "\t\tSetup coarse solver..." << endl;
 
 		Level* level = this->_fineLevel;
-		bool gathered = false; // a level gathered on the process 0: the coarsest there (on the others, that level)
+		bool redistributed = false; // a level redistributed onto fewer processes: the coarsest on the others
 		while (level->CoarserLevel != nullptr)
 		{
 			level = level->CoarserLevel;
-			gathered = gathered || level->Redistributed;
+			redistributed = redistributed || level->Redistributed;
 		}
 		SetupTimes::Scope phase(SetupTimes::CoarseSolver, level->Number);
 
-		if (level->IsDistributed())
+		auto setup = [&]()
 		{
-			if (!level->DistributedOperator) // a level in single precision (not the finest): its operator in double
+			if (level->IsDistributed())
 			{
-				_coarseDistributedOperator = level->SingleDistributedOperator->Cast<double>();
-				level->DistributedOperator = &_coarseDistributedOperator;
-				level->OperatorMatrix = &_coarseDistributedOperator.Diag;
+				if (!level->DistributedOperator) // a level in single precision (not the finest): its operator in double
+				{
+					_coarseDistributedOperator = level->SingleDistributedOperator->Cast<double>();
+					level->DistributedOperator = &_coarseDistributedOperator;
+					level->OperatorMatrix = &_coarseDistributedOperator.Diag;
+				}
+				this->CoarseSolver->Setup(*level->DistributedOperator);
 			}
-			this->CoarseSolver->Setup(*level->DistributedOperator);
-		}
-		else if (gathered)
-		{
-			// Gathered on the process 0: the coarse solver of one process there, its reductions on that process alone
-			// (the kernel of a singular matrix), its errors raised on all the processes
-			const Communicator& comm = this->Distributed->Comm();
-			CollectiveCheck(comm, [&]()
-			{
-				if (!comm.IsRoot())
-					return;
-				Communicator self;
-				CurrentCommunicator onThisProcess(self);
+			else
 				SetupCoarseSolverOfOneProcess(*level);
-			});
+		};
+		if (!redistributed)
+		{
+			setup();
+			return;
 		}
-		else
-			SetupCoarseSolverOfOneProcess(*level);
+		// Under a redistribution: the coarse solver on the processes of the coarsest level (the process 0, or several
+		// if the coarsening on them stopped before the next redistribution), their reductions alone (the kernel of a
+		// singular matrix), its errors raised on all the processes
+		CollectiveCheck(this->Distributed->Comm(), [&]()
+		{
+			if (!level->OnThisProcess())
+				return;
+			CurrentCommunicator onItsProcesses(ProcessesOf(level));
+			setup();
+		});
+	}
+
+	// The processes of a level that this process holds: the targets of the last redistribution at or above it
+	// (Level::Redistributed), or those of the solver
+	const Communicator& ProcessesOf(Level* level) const
+	{
+		for (; level->FinerLevel; level = level->FinerLevel)
+		{
+			if (level->Redistributed)
+				return level->FinerLevel->CoarseLevelGather->Targets();
+		}
+		return this->Distributed->Comm();
 	}
 
 private:
@@ -576,19 +627,19 @@ private:
 
 	bool CoarseLevelNeeded(Level* currentLevel, int levelNumber)
 	{
-		if (currentLevel->Redistributed && !this->Distributed->Comm().IsRoot()) // its coarser levels on the process 0 only
+		if (!currentLevel->OnThisProcess()) // redistributed onto other processes: its coarser levels there only
 			return false;
-		return CoarseLevelNeeded(currentLevel->NUnknowns(), currentLevel->PolynomialDegree(), levelNumber, currentLevel->IsDistributed());
+		return CoarseLevelNeeded(currentLevel->NUnknowns(), currentLevel->PolynomialDegree(), levelNumber, currentLevel->IsDistributed() ? ProcessesOf(currentLevel).Size() : 0);
 	}
 
-	// The same for the level levelNumber of nUnknowns rows (of all the processes) and of degree degree, on the processes
-	// of the solver (distributed: CoarseLevelMinRowsPerProcess applies) or on one (a level gathered on the process 0, and
-	// those under it: MatrixMaxSizeForCoarsestLevel alone)
-	bool CoarseLevelNeeded(GlobalNumber nUnknowns, int degree, int levelNumber, bool distributed)
+	// The same for the level levelNumber of nUnknowns rows (of all its processes) and of degree degree, distributed on
+	// nProcesses processes (CoarseLevelMinRowsPerProcess applies), or of one process (0: a level redistributed onto the
+	// process 0, and those under it: MatrixMaxSizeForCoarsestLevel alone)
+	bool CoarseLevelNeeded(GlobalNumber nUnknowns, int degree, int levelNumber, int nProcesses)
 	{
 		GlobalNumber maxSize = MatrixMaxSizeForCoarsestLevel;
-		if (this->Distributed && distributed)
-			maxSize = max(maxSize, (GlobalNumber)CoarseLevelMinRowsPerProcess * this->Distributed->Comm().Size());
+		if (nProcesses > 0)
+			maxSize = max(maxSize, (GlobalNumber)CoarseLevelMinRowsPerProcess * nProcesses);
 		bool stillNeedToCoarsen = (_automaticNumberOfLevels && nUnknowns > maxSize) || (levelNumber < _nLevels - 1);
 		if (!stillNeedToCoarsen)
 			return false;
@@ -854,7 +905,7 @@ private:
 	}
 
 	// The correction ec of the coarser level for the restricted residual rc of level, in precision T, that of level (see
-	// CoarseCorrectionOnTheSameProcesses()), on the process 0 if the coarser level is gathered there
+	// CoarseCorrectionOnTheSameProcesses()), on fewer processes if the coarser level is redistributed onto them
 	template <typename T>
 	void CoarseCorrection(Level* level, VectorOf<T>& rc, VectorOf<T>& ec, IterationResult& result)
 	{
@@ -864,19 +915,18 @@ private:
 			CoarseCorrectionOnTheSameProcesses<T>(level, rc, ec, result);
 	}
 
-	// The coarser level gathered on the process 0 (Level::Redistributed): rc gathered there in rank order (the global
-	// numbering of the coarser level; through the first process of each node, Level::CoarseLevelGather), its correction
-	// there, with the reductions of that process alone, and ec scattered back to the owners of its rows; the other
-	// processes wait. The gather and the scatter timed as the coarse solve of the coarser level (whose cycles, if it is
-	// not the coarsest there, time their own phases).
+	// The coarser level redistributed onto fewer processes (Level::Redistributed): rc gathered on them in rank order (the
+	// global numbering of the coarser level, each target its rows; through the first process of each node,
+	// Level::CoarseLevelGather), its correction there, with their reductions alone, and ec scattered back to the owners
+	// of its rows; the other processes wait. The gather and the scatter timed as the coarse solve of the coarser level
+	// (whose cycles, if it is not the coarsest there, time their own phases).
 	template <typename T>
 	void GatheredCoarseCorrection(Level* level, VectorOf<T>& rc, VectorOf<T>& ec, IterationResult& result)
 	{
 		SolveTimes::Scope phase(SolveTimes::CoarseSolve, level->CoarserLevel->Number);
 		ec = GatheredOnRoot::SolveWith<T>(*level->CoarseLevelGather, rc, [&](const Eigen::Map<const VectorOf<T>>& allRc)
 		{
-			Communicator self;
-			CurrentCommunicator onThisProcess(self);
+			CurrentCommunicator onItsProcesses(level->CoarseLevelGather->Targets());
 			VectorOf<T> gatheredRc = allRc;
 			VectorOf<T> gatheredEc;
 			CoarseCorrectionOnTheSameProcesses<T>(level, gatheredRc, gatheredEc, result);
@@ -884,7 +934,7 @@ private:
 		});
 	}
 
-	// CoarseCorrection() with the coarser level on the processes of rc (after the gather, on the process 0): the
+	// CoarseCorrection() with the coarser level on the processes of rc (after the gather, on its processes): the
 	// compatibility condition of the coarser level on rc, then its correction in its precision (CyclesOnTheCoarserLevel())
 	template <typename T>
 	void CoarseCorrectionOnTheSameProcesses(Level* level, VectorOf<T>& rc, VectorOf<T>& ec, IterationResult& result)
@@ -1221,7 +1271,7 @@ private:
 public:
 	virtual ~Multigrid()
 	{
+		delete CoarseSolver; // first: on a level redistributed onto several processes, it uses their communicator, which the levels own
 		delete _fineLevel;
-		delete CoarseSolver;
 	}
 };
