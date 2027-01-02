@@ -48,3 +48,9 @@ consecutive processes, mostly within a node, not from all of them across the nod
 connections (~1.3 ms per process outside the root's node over InfiniBand) and whose gathers at each solve grow with the
 processes. The coarsest matrix still grows with the processes, and its solves with it: ADR-0026's wall, moved beyond
 1024 processes.
+
+## Amended 2027-01-02: the coarse levels on the process 0 by default in the library
+
+`RedistributeCoarseLevels` is the library's default (ADR-0026, amended): on several processes a coarsest h-level is
+gathered on the process 0 and MUMPS is not called. MUMPS and R remain for a coarsest level left on the processes: with
+`RedistributeCoarseLevels = false` (the program's default), a coarsest p-level, or a coarsening that cannot go further.

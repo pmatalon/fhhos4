@@ -80,7 +80,7 @@ creates its threads at each of MUMPS's small calls, see `PERFORMANCE.md`). Build
   aggregates stay within each process and the faces between processes are kept, so on many processes the total is out
   of reach.
   `Multigrid::RedistributeCoarseLevels` (`MultigridArguments`; the library's `RedistributeCoarseLevels`, the program's
-  `-redistribute-coarse-levels`, off by default; ADR-0026): where the coarsening on the processes stops, the coarse level, if an h-level, gathered on the
+  `-redistribute-coarse-levels`: on by default in the library, off in the program; ADR-0026): where the coarsening on the processes stops, the coarse level, if an h-level, gathered on the
   process 0, which coarsens it on as one process. Before each h-coarsening the loop gives the level its rule
   (`Level::RedistributeCoarseLevel`: `!CoarseLevelNeeded()` of the coarse size on the processes, the same on all of
   them); if it says stop, the end of `CoarsenInDistributedPasses()` gathers on the process 0, in rank order, through the

@@ -61,15 +61,17 @@ waiting.
 
 ## What changes in the solver
 
-- Each process aggregates its own cells; the faces between processes are kept. The coarsest level is factorized and
-  solved by MUMPS on as few processes as keep at most `CoarseSolverMaxRowsPerProcess` of its rows on each (one process
-  by default, up to 1000 rows), each gathering the rows of a group of consecutive processes. MUMPS's solutions on
-  several processes vary from run to run at the rounding level. The number of iterations may change slightly with the
-  number of processes.
-- With `RedistributeCoarseLevels`, the level that would be the coarsest is gathered on the process of rank 0 instead,
-  which coarsens it alone and solves its coarsest level there; the other processes wait for its correction (see
-  [Parameters](parameters.md)). On many processes the coarsest matrix grows with their number: this saves its
-  factorization and its solves by MUMPS.
+- Each process aggregates its own cells; the faces between processes are kept, so on many processes the coarsening
+  stops at `CoarseLevelMinRowsPerProcess` rows per process. That level is gathered on the process of rank 0
+  (`RedistributeCoarseLevels`, the default), which coarsens it alone and solves its coarsest level there; the other
+  processes wait for its correction at each visit (see [Parameters](parameters.md)). The number of iterations may
+  change slightly with the number of processes.
+- With `RedistributeCoarseLevels = false`, or when the coarsest level is not gathered (a p-level, or a coarsening that
+  cannot go further), the coarsest level stays on the processes: factorized and solved by MUMPS on as few processes as
+  keep at most `CoarseSolverMaxRowsPerProcess` of its rows on each (one process by default, up to 1000 rows), each
+  gathering the rows of a group of consecutive processes. MUMPS's solutions on several processes vary from run to run
+  at the rounding level. On many processes that matrix grows with their number, and so do its factorization and its
+  solves.
 - For the same solution from run to run (on the same number of processes), set `Reproducibility` (see
   [Parameters](parameters.md)): the coarsest matrix is then gathered on the process of rank 0 and factorized there,
   a serial step (`CoarseSolver::MUMPS` refused).

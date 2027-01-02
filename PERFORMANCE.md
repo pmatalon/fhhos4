@@ -2979,11 +2979,13 @@ fewer bytes read, not more parallelism.
   under 0.65 ms up to 4096 processes; at the new defaults the coarse solve still doubles with the processes up to 1024,
   and with the switch rank 0's levels do too; k=0 at n0 = 20 on 256 and 512 (question 5). Not answered: 2048 and 4096
   processes (jobs 4 and 5: every run killed at 20 min in rank 0's partition by GMSH). The questions it leaves:
-  1. The switch (`RedistributeCoarseLevels`) on by default? It wins at every point measured on several nodes: pure MPI
-     setup x0.77-0.97, solve x0.84-0.98; hybrid (P / 8 x 8) x0.75-1.00, x0.81-1.00; and costs nothing on one node
-     (2026-12-31: setup x0.95-1.01, solve x0.83-1.03, where one hop and two are the same). A default of the library
-     (ADR-0008, ADR-0026): the user's decision. Before it: the V-cycle (more iterations with the switch), and the points
-     beyond 1024 (item 2).
+  1. Done on 2027-01-02: `RedistributeCoarseLevels` on by default in the library (ADR-0026 amended; the program's stays
+     off). Since then the library's defaults (`-uamg-library-defaults`, the cluster's steps `weak`, `hybrid`...) run the
+     switch: `run.pbs`'s `redistribute` steps repeat them, and stage 0 needs `-redistribute-coarse-levels 0`. It wins at
+     every point measured on several nodes: pure MPI setup x0.77-0.97, solve x0.84-0.98; hybrid (P / 8 x 8) x0.75-1.00,
+     x0.81-1.00; and costs nothing on one node (2026-12-31: setup x0.95-1.01, solve x0.83-1.03, where one hop and two
+     are the same). A default of the library (ADR-0008, ADR-0026). Left: the V-cycle (more iterations with the switch),
+     and the points beyond 1024 (item 2).
   2. 2048 and 4096 processes (question 2 of the round of 2026-12-31: whether the coarse solve keeps doubling; with the
      switch, rank 0's levels). The partitions first, out of the measured jobs: in a job of one node with the walltime
      they need (`OpenPart()` writes GMSH's split files with ghost cells into `<mesh>_<P>parts/` of the cache: the env's

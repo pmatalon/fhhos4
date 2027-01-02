@@ -22,8 +22,9 @@ The time of the setup and of the solve on a cluster, on up to 1024 processes (MP
   `Solve()`. The best of two runs.
 - **Machine**: nodes of two AMD EPYC 9534 (2 x 64 cores, 768 GB or 1.5 TB), connected by InfiniBand. MPI: one process
   per core, 128 per node. OpenMP: one process on one node, one thread per core.
-- MPI: the version after fhhos4 1.6.0, January 2027 (its defaults on several processes: `CoarseLevelMinRowsPerProcess`
-  20, `CoarseSolverMaxRowsPerProcess` 1000). OpenMP and linear elasticity: fhhos4 1.6.0, December 2026.
+- MPI: the version after fhhos4 1.6.0, January 2027 (on several processes `CoarseLevelMinRowsPerProcess` 20,
+  `CoarseSolverMaxRowsPerProcess` 1000), with `RedistributeCoarseLevels = false`, since then `true` by default (faster
+  from 256 processes: below). OpenMP and linear elasticity: fhhos4 1.6.0, December 2026.
 
 ## MPI: weak scaling
 
@@ -40,8 +41,8 @@ processes). Ideal weak scaling: flat lines.
 - From 256 processes, the coarsest level takes a growing part of the time: its solves double with the processes (at
   $k = 1$, 0.15 s on 256 processes, 0.33 s on 1024: a fifth of the solve, the coarsest matrix of 7,800 rows on 8
   processes). The setup grows 2.6 to 4.5 times from 128 to 1024 processes, mostly in its first two levels.
-- With `RedistributeCoarseLevels = true` ([the parameters](parameters.md)), from 256 to 1024 processes, the setup takes
-  3 to 22% less time and the solve 5 to 15% less, with the same iterations.
+- With `RedistributeCoarseLevels = true` (the default since these curves; [the parameters](parameters.md)), from 256
+  to 1024 processes, the setup takes 3 to 22% less time and the solve 5 to 15% less, with the same iterations.
 
 ## MPI: strong scaling
 
@@ -89,7 +90,7 @@ core, on the meshes of the weak scaling. Times in seconds (setup / solve):
 On one node, both are the same. On several nodes, processes of several threads set up faster: on 1024 cores 1.4 to 2
 times, because the coarsening goes further on fewer processes (a coarsest matrix of 1,900 rows instead of 7,800 at
 $k = 1$); the solves are the same at $k = 0$ and $k = 1$, 1.2 times faster at $k = 2$. `RedistributeCoarseLevels =
-true` speeds both up ([the parameters](parameters.md)): on 1024 cores, the setup takes 5 to 17% less time and the solve
+true` (the default now) speeds both up: on 1024 cores, the setup takes 5 to 17% less time and the solve
 8 to 16% less.
 
 ## Linear elasticity

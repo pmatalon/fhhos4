@@ -559,9 +559,9 @@ TEST(DistributedLibrary, ReproducibleModes)
 	}
 }
 
-// CoarseLevelMinRowsPerProcess on P processes: the coarsening stops as with CoarseMatrixMaxRows at
-// CoarseLevelMinRowsPerProcess * P rows (on 2 and 4 processes, a level earlier than at 1000); at the fine level with
-// the number of faces
+// CoarseLevelMinRowsPerProcess on P processes, the coarsest level left on them (RedistributeCoarseLevels false): the
+// coarsening stops as with CoarseMatrixMaxRows at CoarseLevelMinRowsPerProcess * P rows (on 2 and 4 processes, a level
+// earlier than at 1000); at the fine level with the number of faces
 TEST(DistributedLibrary, CoarseLevelMinRowsPerProcess)
 {
 	if (World().Size() == 1)
@@ -578,6 +578,7 @@ TEST(DistributedLibrary, CoarseLevelMinRowsPerProcess)
 		fhhos4::Solver solver = CartesianSolver(World().Comm());
 		solver.CoarseMatrixMaxRows = coarseMatrixMaxRows;
 		solver.CoarseLevelMinRowsPerProcess = minRowsPerProcess;
+		solver.RedistributeCoarseLevels = false;
 		solver.SetupSym(A_TT, A_TF, A_FF, cellOnes, faceOnes, ghosts);
 		return solver.NumberOfLevels();
 	};
@@ -622,8 +623,9 @@ TEST(DistributedLibrary, RedistributeCoarseLevels)
 	EXPECT_LE(iterations[true], iterations[false] + 1);
 }
 
-// CoarseSolverMaxRowsPerProcess: MUMPS on one process by default here (fewer than 1000 coarse rows), on all with 0 or
-// 1, with the same solution up to the rounding; a negative value refused
+// CoarseSolverMaxRowsPerProcess, the coarsest level left on the processes (RedistributeCoarseLevels false): MUMPS on
+// one process by default here (fewer than 1000 coarse rows), on all with 0 or 1, with the same solution up to the
+// rounding; a negative value refused
 TEST(DistributedLibrary, CoarseSolverMaxRowsPerProcess)
 {
 	if (World().Size() == 1)
@@ -631,7 +633,7 @@ TEST(DistributedLibrary, CoarseSolverMaxRowsPerProcess)
 	auto solution = [](int maxRowsPerProcess, bool onOneProcess)
 	{
 		testing::internal::CaptureStdout();
-		Vector x = DistributedSolution(0, false, [maxRowsPerProcess](fhhos4::Solver& s) { s.CoarseSolverMaxRowsPerProcess = maxRowsPerProcess; s.Verbosity = 3; });
+		Vector x = DistributedSolution(0, false, [maxRowsPerProcess](fhhos4::Solver& s) { s.CoarseSolverMaxRowsPerProcess = maxRowsPerProcess; s.RedistributeCoarseLevels = false; s.Verbosity = 3; });
 		string log = testing::internal::GetCapturedStdout();
 		if (World().IsRoot())
 			EXPECT_EQ(log.find("MUMPS on 1 of " + to_string(World().Size()) + " processes") != string::npos, onOneProcess) << maxRowsPerProcess;

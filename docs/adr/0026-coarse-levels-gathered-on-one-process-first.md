@@ -37,3 +37,14 @@ later step, if the measurements on the cluster need it.
 - Reproducible (ADR-0024): the gather in rank order, the renumbering on the process of rank 0 deterministic.
 - Off by default until the cluster measures it; then the library's default if it pays (ADR-0008), the program's
   staying off (the papers' counts). One process: unchanged.
+
+## Amended 2027-01-02: on by default in the library
+
+The cluster measured it (the round of 2027-01-01 in `PERFORMANCE.md`), with the gathers in two hops (through the first
+process of each node): against it off at the same `CoarseLevelMinRowsPerProcess` 20, setup x0.77-0.97 and solve
+x0.84-0.98 from 256 to 1024 processes (times over times), the same iterations; with 8 threads per process x0.75-1.00 and
+x0.81-1.00; on one node the same (setup x0.95-1.01, solve x0.83-1.03, 2026-12-31). So `RedistributeCoarseLevels` is
+`true` by default in the library (the user); the program's `-redistribute-coarse-levels` stays 0 (ADR-0008: the
+papers' counts). The limit stated above holds: the process 0's levels double with the processes (0.15-0.52 s of the
+solve at 1024), not measured beyond 1024. A library user with the V-cycle on several processes gets more iterations
+by default than before (Consequences).
