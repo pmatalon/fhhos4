@@ -86,8 +86,8 @@ the tests there). MPI tests: `docs/mpi.md`; Python: `docs/python.md`.
 
 Performance is key for this project. Before optimizing, read `PERFORMANCE.md`: current profile, how to measure and
 validate a change (the papers' iteration counts must stay unchanged; reordering arithmetic operations is allowed if it
-helps performance, changing the numerical method must be opt-in), and the ranked list of next ideas with their
-expected gains. Update it after measuring or optimizing.
+helps performance, changing the numerical method must be opt-in), and the next ideas, by area, with their expected
+gains. Update it after measuring or optimizing; the measurements go in its log, `performance/`.
 
 Measured, so don't re-litigate without new data: Eigen's kernels (sparse matrix x vector, vector operations, small
 dense block solves) run at the hardware limit, and its row-major sparse matrix x vector product is already parallel
@@ -181,7 +181,7 @@ Keep each document up to date in the same commit as the change it describes. Whe
   starts with a link back to `README_library.md`; those of the interfaces then have a table of contents (their sections,
   then the shared pages). Rules:
   - no details of the algorithm beyond that, no measurements (but `performance.md`), no client codes (HArDCore3D,
-    Disk++), no internal files (`PERFORMANCE.md`, tests, `docs/`): they go in `docs/*.md` or `PERFORMANCE.md`;
+    Disk++), no internal files (`PERFORMANCE.md`, tests, `docs/`): they go in `docs/*.md` or `performance/`;
   - the matrices, vectors and other math of the text in LaTeX (GitHub's math: $A_{TT}$, not `A_TT`), in code font only
     within code (a call, a member, a variable of an example); `$...$` inline, without a space inside the dollars;
     display formulas in ` ```math ` blocks (inside `$$...$$`, Markdown eats the backslashes: `\|`, `\\`, `\{`),
@@ -196,7 +196,8 @@ Keep each document up to date in the same commit as the change it describes. Whe
 - `docs/clients.md`: updated when a client's integration changes or a target is studied; it drives the library's
   interface and helpers.
 - `GLOSSARY.md`: terms only. `docs/adr/`: a decision that is hard to reverse, surprising, and a real trade-off.
-- `PERFORMANCE.md`: every measurement, with its date.
+- `PERFORMANCE.md`: what is current (rules, profile, open ideas); `performance/*.md`, its log: every measurement, with
+  its date.
 - `.scratch/`: open work (local, gitignored), never in the documents above.
 
 ## License

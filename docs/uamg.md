@@ -1,7 +1,7 @@
 # U-AMG: how it works in the code
 
 Read before changing `Solver/Multigrid/UncondensedAMG/`, `StaticCondensation.h` or the smoothers. Terms:
-`GLOSSARY.md`. Decisions: `docs/adr/` (0005-0010, 0017-0019). Measurements: `PERFORMANCE.md`.
+`GLOSSARY.md`. Decisions: `docs/adr/` (0005-0010, 0017-0019). Measurements: `PERFORMANCE.md` and its log, `performance/`.
 
 ## Static condensation by cells (setup from the blocks)
 

@@ -1,7 +1,7 @@
 # The library: how it is built
 
 For the library's users: `README_library.md` and its pages, `library/doc/`. This file is for changing the library.
-Decisions: `docs/adr/` (0002-0006, 0008, 0013, 0020, 0023). Its measurements: `PERFORMANCE.md`.
+Decisions: `docs/adr/` (0002-0006, 0008, 0013, 0020, 0023). Its measurements: `PERFORMANCE.md` and its log, `performance/`.
 
 ## Target and files
 

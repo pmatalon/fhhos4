@@ -1,7 +1,7 @@
 # MPI: how it works in the code
 
 Read before changing anything distributed (`ENABLE_MPI`, off by default). Decisions: `docs/adr/0011-mpi-design.md`.
-Open work: `.scratch/mpi/`. Measurements: `PERFORMANCE.md` "Distributed memory (MPI)".
+Open work: `.scratch/mpi/`. Measurements: `performance/mpi.md`.
 
 ## Build and environment
 
