@@ -2861,6 +2861,40 @@ fewer bytes read, not more parallelism.
      and 72 min of mesh; its 10.3M mesh on 256 processes took 35 min (2 min on 128, 512, 1024): another count or last.
   The walltime's lessons: the estimates from the previous round's runs held (each job within 10%); PBS gave 10 nodes at
   once (jobs 2-4 together, 5 min after the build).
+- **The round prepared on 2027-01-01** (tree `v1.6.0-39-g379b97cc`: the switch's gathers in two hops, the library's
+  defaults M = 20 and R = 1000, and the scripts below; whole `par` nodes; the build alone in job 1, then jobs 2-5 at the
+  same time, 57 nodes) — questions 1, 2 and 5 of the round of 2026-12-31 above, and the weak curves up to 4096
+  processes, by job:
+  - Job 2, one node (1 h 45, estimated 70 min): the library page's curves up to one node at the new defaults (question
+    1): `weak` (n0 = 16, k=2 12), `strongnodes` (32-128), `hybrid` (16 x 8); the points of one node at n0 = 10
+    (`weak10`, `hybrid10`, below).
+  - Job 3, 8 nodes, 256 to 1024 processes (3 h, estimated 2 h 05): `weak20` (question 5: k=0 at n0 = 20 on 256 and 512
+    processes; its partitions of n=127 into 256 parts and of n=160 into 512 are those of `hybrid10` at 2048 and 4096
+    cores, made here rather than by rank 0 while 16 or 32 nodes wait); `weak` (question 1, and the reference of the
+    next step); `redistribute` (question 2: the switch in two hops at the same points, M = 20, against `weak`: its
+    setup's excess at 1024, 0.85-1.11 s in one hop, and its visits' gather and scatter, 1.53 ms); `weak10` and
+    `redistribute10` (n0 = 10 from 256 processes); `hybrid`, `strongnodes` (question 1); `hybrid10`.
+  - Job 4, 16 nodes, 2048 processes (1 h 30, estimated 30-40 min: rank 0 partitions n=127 into 2048 parts first,
+    ~16-20 min): `weak10`, `redistribute10`, `hybrid10` (256 x 8).
+  - Job 5, 32 nodes, 4096 processes (3 h, estimated 70-110 min: rank 0 partitions n=160 into 4096 parts first, 50-80
+    min extrapolated from the first runs of job 3239859, 121 s for 4.8M cells into 256 parts, 352 s for 9.4M into 512,
+    1134 s for 18.7M into 1024: per million cells x1.6-1.7 for each doubling of the parts): `gather` (128 to 4096
+    processes; also the gathers in two hops, `gather_latency 30 bynodes` on fresh connections: the second hop's first
+    gather against the next ones, and the two hops' gather and scatter per visit); `weak10` (question 2: whether the
+    coarse solve keeps doubling at 2048 and 4096; at n0 = 10 the fine levels do 4 times less work than at n0 = 16 and
+    the coarsest level is as large, ~20-30 rows per process: its share of the solve larger); `redistribute10`;
+    `hybrid10` (512 x 8: the coarsest 8 times smaller).
+  - Why n0 = 10 beyond 1024: conda-forge's GMSH (4.15.2) is built against the system METIS, whose `idx_t` has 32
+    bits, and its ghost cells (`Mesh.PartitionCreateGhostCells`) build the graph of the cells sharing a node
+    (`createDualGraph(true)` in `meshPartition.cpp`; METIS partitions on the faces), ~73 entries per cell (counted on
+    the cube's meshes n=24 and 40): its size overflows above ~29M cells, n = 186 (n=161 passed, n=202 threw). n0 = 16
+    stops at 1024 (2048 needs n=203, 37.6M cells); n0 = 10 reaches n=160 at 4096, its meshes those of n0 = 20 on 8
+    times fewer processes, all in the cache. GMSH built with its own METIS (64-bit indices on 64-bit machines: the
+    official binaries, a default build from the sources) has no such limit.
+  - Not in this round: question 3 (a second setup in the same processes: no way to set up twice in one run yet), 4
+    (the k=0 failure on 2 MUMPS processes: locally first), 6 (Code_Aster at 82M); the strong scaling at 2048 and 4096
+    (its partitions: ~20 min of rank 0 while 16 or 32 nodes wait). `net`'s probe now runs ~36 cells per process (n = 2
+    P^(1/3); n=16 on 4096 processes would leave ~4, and a probe that fails for its mesh leaves UCX to the next steps).
 - **The NUMA follow-ups** — after the round of 2026-12-23 ("Distributed memory (MPI)"), on one node, the trees
   numafix and its next version: the pre-smoother's block inverses written first by the static split; the work vectors
   in fresh memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`, an environment variable: no code); Lanczos
