@@ -60,11 +60,14 @@ processes it is gathered from, and on 1024 processes it takes about 30% of the s
 ## OpenMP, on one node
 
 One process, its threads on the node's 128 cores: the 64 cores of its first processor, then the 64 of the second.
-Strong scaling (top): $n = 64$ at $k = 0$ (2.4 million unknowns), $n = 51$ at $k = 1$ (3.7 million), $n = 40$ at $k = 2$
-(3.7 million): the speedup over one thread, the dashed line the ideal one. Weak scaling (bottom): the mesh grows with
-the threads, about 100,000 unknowns per thread at $k = 1$ and $k = 2$.
+Strong scaling: $n = 64$ at $k = 0$ (2.4 million unknowns), $n = 51$ at $k = 1$ (3.7 million), $n = 40$ at $k = 2$
+(3.7 million): the speedup over one thread, the dashed line the ideal one.
 
-![OpenMP strong and weak scaling](img/openmp.svg)
+![OpenMP strong scaling](img/openmp_strong.svg)
+
+Weak scaling: the mesh grows with the threads, about 100,000 unknowns per thread at $k = 1$ and $k = 2$.
+
+![OpenMP weak scaling](img/openmp_weak.svg)
 
 On 64 threads, the solve is 16 times faster than on one at $k = 1$, the setup 14 times. Past 64 threads, on the second
 processor, the times grow again. Within a node, MPI processes are faster than threads on many cores: on 128 cores,
@@ -106,7 +109,8 @@ true` (the default now) speeds both up: on 1024 cores, the setup takes 5 to 17% 
 
 Weak scaling: about 40,000 unknowns per process at $k = 1$ (167,000 on 4 processes, 1.3 million on 32, 10.3 million on
 256) and 88,000 at $k = 2$ (358,000, 2.8 million, 22.2 million). Strong scaling: 1.3 million unknowns from 16 to 256
-processes, 10.3 million from 128 to 1024, at $k = 1$.
+processes, 10.3 million from 128 to 1024, at $k = 1$; the thin gray dashed lines are the ideal scaling from each
+curve's first point.
 
 ![Linear elasticity, against HPDDM](img/elasticity.svg)
 

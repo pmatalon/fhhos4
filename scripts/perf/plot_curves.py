@@ -8,7 +8,7 @@ aster_scale): the time of the linear solver in the weak and the strong scaling, 
 Usage: plot_curves.py <output dir> <results dir>...
 Each results directory: results/<tree>-<job> of a job (its weak/, strongnodes/, omp/, aster/scale/); the points of a curve
 may come from several jobs (run.pbs's PMIN: those of one node in a job of one node). Writes mpi_weak.svg,
-mpi_strong.svg, openmp.svg and elasticity.svg. Needs matplotlib.
+mpi_strong.svg, openmp_weak.svg, openmp_strong.svg and elasticity.svg. Needs matplotlib.
 """
 import math
 import re
@@ -25,7 +25,8 @@ from plot_scaling import parse_summary
 
 DEGREES = {0: "#257de0", 1: "#f47230", 2: "#00b894"}  # the first three categorical slots: distinct in all pairs
 INK, INK_2, GRID, IDEAL, SURFACE = "#191919", "#666666", "#e6e6e6", "#a3a3a3", "#ffffff"
-PHASES = (("Setup", 2), ("Solve", 3))
+# The times of a row of parse_summary(): its setup, its solve, their sum
+TIMES = (("Setup", lambda r: r[2]), ("Solve", lambda r: r[3]), ("Setup + solve", lambda r: r[2] + r[3]))
 CORES_PER_NODE = 128  # the MPI runs: one process per core of whole `par` nodes (run.pbs, CPUS)
 
 plt.rcParams.update({
@@ -50,7 +51,7 @@ def cases(directories, step, pattern):
 
 def log2_x(ax, ticks):
     ax.set_xscale("log", base=2)
-    ax.set_xticks(ticks, [f"{t // 1024}k" if t >= 1024 and t % 1024 == 0 else str(t) for t in ticks])
+    ax.set_xticks(ticks, [str(t) for t in ticks])
     ax.minorticks_off()
 
 
@@ -84,84 +85,79 @@ def node_boundary(ax, cores_per_node):
                 textcoords="offset points", ha="right", va="top", fontsize=7.5, color=INK_2)
 
 
-def mpi_weak(directories, out):
-    weak = cases(directories, "weak", r"k(\d)_p(\d+)_n(\d+)")
-    if not weak:
-        return False
-    fig, axes = plt.subplots(1, 3, figsize=(11.5, 3.4), constrained_layout=True)
-    processes = sorted({p for _, p, _ in weak})
-    for ax, (phase, i) in zip(axes, PHASES + (("Iterations", 4),)):
+def weak_scaling(weak, out, xlabel, cores_per_node=None):
+    """The times and the iterations of {(k, cores, n): rows} against the cores; ideal weak scaling: flat lines."""
+    fig, axes = plt.subplots(2, 2, figsize=(8, 6.4), constrained_layout=True)
+    cores = sorted({c for _, c, _ in weak})
+    for ax, (phase, value) in zip(axes.flat, TIMES + (("Iterations", lambda r: r[4]),)):
         for k in DEGREES:
-            points = [(p, rows[-1][i]) for (kk, p, _), rows in weak.items() if kk == k and rows]
+            points = [(c, value(rows[-1])) for (kk, c, _), rows in weak.items() if kk == k and rows]
             line(ax, points, k, f"k = {k}")
-        log2_x(ax, processes)
+        log2_x(ax, cores)
         ax.set_ylim(0, None)
-        ax.set_xlabel("MPI processes (one core each)")
-        ax.set_ylabel(f"{phase} (s)" if i != 4 else "FCG iterations")
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel("FCG iterations" if phase == "Iterations" else f"{phase} (s)")
         ax.set_title(phase, loc="left", fontsize=10)
-        if i != 4:
-            node_boundary(ax, CORES_PER_NODE)
-    axes[0].legend(fontsize=8, loc="upper left")
+        if cores_per_node and phase != "Iterations":
+            node_boundary(ax, cores_per_node)
+    axes[0][0].legend(fontsize=8, loc="upper left")
     fig.savefig(out, metadata={"Date": None})  # no date: the same figures give the same files
     plt.close(fig)
-    return True
 
 
-def mpi_strong(directories, out):
-    strong = cases(directories, "strongnodes", r"k(\d)n(\d+)")
-    if not strong:
-        return False
-    fig, axes = plt.subplots(1, 2, figsize=(8, 3.4), constrained_layout=True)
-    processes = sorted({r[0] for rows in strong.values() for r in rows})
-    for ax, (phase, i) in zip(axes, PHASES):
-        for (k, n), rows in sorted(strong.items()):
-            speedup(ax, [(r[0], r[i]) for r in rows], k, f"k = {k}, n = {n} (from {min(r[0] for r in rows)})")
-        log2_x(ax, processes)
+def strong_scaling(curves, out, xlabel, ylabel, times, cores_per_node=None):
+    """The speedups of curves [(k, label, [(cores, row)])], a panel per time of times."""
+    fig, axes = plt.subplots(1, len(times), figsize=(4 * len(times), 3.4), constrained_layout=True)
+    cores = sorted({c for *_, points in curves for c, _ in points})
+    for ax, (phase, value) in zip(axes, times):
+        for k, label, points in curves:
+            speedup(ax, [(c, value(r)) for c, r in points], k, label)
+        log2_x(ax, cores)
         log2_y(ax)
-        ax.set_xlabel(f"MPI processes (one core each, {CORES_PER_NODE} per node)")
-        node_boundary(ax, CORES_PER_NODE)
-        ax.set_ylabel(f"{phase} speedup over the fewest processes")
+        ax.set_xlabel(xlabel)
+        if cores_per_node:
+            node_boundary(ax, cores_per_node)
+        ax.set_ylabel(ylabel)
         ax.set_title(phase, loc="left", fontsize=10)
     axes[0].legend(fontsize=8)
     fig.savefig(out, metadata={"Date": None})  # no date: the same figures give the same files
     plt.close(fig)
-    return True
 
 
-def openmp(directories, out):
-    # The solver's threads in the directory's name (-solver-threads): the summary gives those of the assembly
-    strong = cases(directories, "omp", r"strong_k(\d)n(\d+)_t(\d+)")
+def mpi_weak(directories, out):
+    weak = cases(directories, "weak", r"k(\d)_p(\d+)_n(\d+)")
+    if weak:
+        weak_scaling(weak, out, "MPI processes", CORES_PER_NODE)
+    return bool(weak)
+
+
+def mpi_strong(directories, out):
+    strong = cases(directories, "strongnodes", r"k(\d)n(\d+)")
+    curves = [(k, f"k = {k}", [(r[0], r) for r in rows]) for (k, _), rows in sorted(strong.items())]
+    if curves:
+        strong_scaling(curves, out, "MPI processes", "Speedup over the fewest processes", TIMES, CORES_PER_NODE)
+    return bool(curves)
+
+
+# OpenMP: the solver's threads in the directory's name (-solver-threads), the summary gives those of the assembly
+def openmp_weak(directories, out):
     weak = cases(directories, "omp", r"weak_k(\d)_t(\d+)_n(\d+)")
-    if not strong:
-        return False
-    fig, axes = plt.subplots(2, 2, figsize=(8, 6.4), constrained_layout=True)
-    threads = sorted({t for *_, t in strong})
-    for col, (phase, i) in enumerate(PHASES):
-        ax = axes[0][col]
-        for k, n in sorted({(k, n) for k, n, _ in strong}):
-            points = [(t, rows[-1][i]) for (kk, nn, t), rows in strong.items() if (kk, nn) == (k, n) and rows]
-            speedup(ax, points, k, f"k = {k}, n = {n}")
-        log2_x(ax, threads)
-        log2_y(ax)
-        ax.set_title(f"{phase}, strong scaling", loc="left", fontsize=10)
-        ax.set_ylabel(f"{phase} speedup over 1 thread")
-        ax = axes[1][col]
-        for k in DEGREES:
-            points = [(t, rows[-1][i]) for (kk, t, _), rows in weak.items() if kk == k and rows]
-            line(ax, points, k, f"k = {k}")
-        log2_x(ax, threads)
-        ax.set_ylim(0, None)
-        ax.set_title(f"{phase}, weak scaling", loc="left", fontsize=10)
-        ax.set_ylabel(f"{phase} (s)")
-        ax.set_xlabel("OpenMP threads (one process, one core each)")
-    axes[0][0].legend(fontsize=8)
-    axes[1][0].legend(fontsize=8, loc="upper left")
-    fig.savefig(out, metadata={"Date": None})  # no date: the same figures give the same files
-    plt.close(fig)
-    return True
+    if weak:
+        weak_scaling(weak, out, "OpenMP threads")
+    return bool(weak)
 
 
-SOLVERS = {"fhhos4": ("fhhos4", DEGREES[0]), "hpddm": ("HPDDM", INK_2)}  # fhhos4 emphasized, the reference in ink
+def openmp_strong(directories, out):
+    strong = cases(directories, "omp", r"strong_k(\d)n(\d+)_t(\d+)")
+    curves = [(k, f"k = {k}, n = {n}", [(t, rows[-1]) for (kk, nn, t), rows in sorted(strong.items())
+                                       if (kk, nn) == (k, n) and rows]) for k, n in sorted({(k, n) for k, n, _ in strong})]
+    if curves:
+        strong_scaling(curves, out, "OpenMP threads", "Speedup over 1 thread", TIMES)
+    return bool(curves)
+
+
+SOLVERS = {"fhhos4": ("fhhos4", "-"), "hpddm": ("HPDDM", "--")}  # the solver by its line, the problem by its color
+MESHES = ("#f2a600", "#ee7fac", "#008a17")  # categorical slots 4-6: the strong scaling's meshes, not the degrees'
 
 
 def aster_solves(directories):
@@ -209,11 +205,11 @@ def elasticity(directories, out):
     if not solves:
         return False
 
-    def curve(ax, solver, points, marker, label, value=1):
+    def curve(ax, solver, points, color, marker, label, value=1):
         if points:
             x, y = zip(*sorted((p, row[value]) for p, row in points))
-            name, color = SOLVERS[solver]
-            ax.plot(x, y, "-", color=color, lw=2, marker=marker, ms=6, mec=SURFACE, mew=1, label=f"{name}, {label}")
+            name, style = SOLVERS[solver]
+            ax.plot(x, y, style, color=color, lw=2, marker=marker, ms=6, mec=SURFACE, mew=1, label=f"{name}, {label}")
 
     fig, axes = plt.subplots(1, 3, figsize=(11.5, 4.0), constrained_layout=True)
     # The weak scaling: the mesh refined once (8 times the DoFs) for 8 times the processes, from 4 on the coarsest
@@ -222,25 +218,29 @@ def elasticity(directories, out):
     for ax, value in zip(axes[:2], (1, 2)):
         for k, marker in ((1, "o"), (2, "s")):
             for s in SOLVERS:
-                curve(ax, s, weak[s, k], marker, f"k = {k}", value)
+                curve(ax, s, weak[s, k], DEGREES[k], marker, f"k = {k}", value)
         log2_x(ax, sorted({p for points in weak.values() for p, _ in points}))
-        log10_y(ax)
-        ax.set_xlabel("MPI processes (one core each)")
-    axes[0].set_ylabel("Linear solver: setup + solve (s)")
+        ax.set_ylim(0, None)
+        ax.set_xlabel("MPI processes")
+    axes[0].set_ylabel("Setup + solve (s)")
     axes[0].set_title("Weak scaling: time", loc="left", fontsize=10)
     axes[1].set_ylabel("Krylov iterations")
     axes[1].set_title("Weak scaling: iterations", loc="left", fontsize=10)
     # The strong scaling: the meshes solved on 3 process counts or more, k = 1
     ax = axes[2]
     refines = sorted({r for (s, k, r, p) in solves if k == 1 and len({pp for (ss, kk, rr, pp) in solves if (kk, rr) == (1, r)}) >= 3})
-    for r, marker in zip(refines, "os^"):
+    for r, color, marker in zip(refines, MESHES, "os^"):
         for s in SOLVERS:
             points = [(p, row) for (ss, kk, rr, p), row in solves.items() if (ss, kk, rr) == (s, 1, r)]
-            curve(ax, s, points, marker, f"{points[0][1][0] / 1e6:.1f}M DoFs" if points else "")
+            curve(ax, s, points, color, marker, f"{points[0][1][0] / 1e6:.1f}M DoFs" if points else "")
+            if points:  # the ideal: the time of the first point divided by the processes' ratio
+                (p0, row0), *_ = sorted(points)
+                xs = sorted(p for p, _ in points)
+                ax.plot(xs, [row0[1] * p0 / p for p in xs], "--", color=IDEAL, lw=1, zorder=0)
     log2_x(ax, sorted({p for (s, k, r, p) in solves if k == 1 and r in refines}))
     log10_y(ax)
-    ax.set_xlabel(f"MPI processes (one core each, {CORES_PER_NODE} per node)")
-    ax.set_ylabel("Linear solver: setup + solve (s)")
+    ax.set_xlabel("MPI processes")
+    ax.set_ylabel("Setup + solve (s)")
     ax.set_title("Strong scaling: time, k = 1", loc="left", fontsize=10)
     for ax in axes[0], axes[2]:  # below the axes: the curves fill them (the iterations: the weak scaling's curves)
         ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=2)
@@ -258,7 +258,8 @@ def main():
     for directory in directories:
         if not directory.is_dir():
             sys.exit(f"{directory}: not a directory")
-    for name, plot in (("mpi_weak", mpi_weak), ("mpi_strong", mpi_strong), ("openmp", openmp), ("elasticity", elasticity)):
+    for name, plot in (("mpi_weak", mpi_weak), ("mpi_strong", mpi_strong), ("openmp_weak", openmp_weak),
+                       ("openmp_strong", openmp_strong), ("elasticity", elasticity)):
         if plot(directories, out / f"{name}.svg"):
             print(out / f"{name}.svg")
 
