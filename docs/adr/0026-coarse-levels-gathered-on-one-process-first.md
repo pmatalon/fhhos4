@@ -48,3 +48,35 @@ x0.81-1.00; on one node the same (setup x0.95-1.01, solve x0.83-1.03, 2026-12-31
 papers' counts). The limit stated above holds: the process 0's levels double with the processes (0.15-0.52 s of the
 solve at 1024), not measured beyond 1024. A library user with the V-cycle on several processes gets more iterations
 by default than before (Consequences).
+
+## Amended 2027-01-02: first onto the processes of rank 0's node (stage 2, off)
+
+The limit above holds (the round of 2027-01-01: the process 0's levels double with the processes). So a second step,
+`fhhos4::Solver::RedistributeCoarseLevelsOnFirstNode` (program `-redistribute-coarse-levels-on-first-node`), off by
+default, acting only with `RedistributeCoarseLevels`: on several nodes, the level that the process 0 would receive goes
+first onto the first processes of the node of the process 0, one per node (a node's cells onto one of them, through the
+first process of that node: one message per node), if it would still be coarsened on that many processes. They coarsen
+it in distributed passes down to the next stop, where the process 0 gathers it as above. Each of them receives
+consecutive nodes, a range of the global numbering, which stays unchanged, and the distributed code of the levels runs
+there as it is (its communicator from its maps, its reductions scoped to those processes).
+
+On the node of the process 0 (the user's), because the exchanges of those levels then stay in shared memory; the same
+level on one process of each node would put all of them on the network at each visit. Each of those processes holds
+a node's share, so the process 0's work stays bounded up to as many nodes as processes per node (128 on the cluster);
+beyond, each holds several nodes' shares, which grow again with the nodes. Off until the cluster measures it; then the
+library's default if it pays (ADR-0008), the program's staying off.
+
+### Considered Options
+
+- One process per node (each node's share kept on its first process): the intermediate levels' exchanges all on the
+  network.
+
+### Consequences
+
+- The iterations differ from those of `RedistributeCoarseLevels` alone, from -1 to +2 on 3-8 processes (the tests, the
+  nodes simulated by groups of consecutive ranks), with the same redistributed operator (to 1e-14): that level is
+  coarsened on several processes (no aggregate across two of them) and smoothed between them as the levels on all the
+  processes, instead of by the process 0 alone.
+- The results depend on the mapping of the processes onto the nodes, not only on their number (ADR-0024). A mapping
+  that leaves the process 0 alone in its run of consecutive ranks (round robin) gives `RedistributeCoarseLevels`
+  alone, and so does one node: its results bit for bit.

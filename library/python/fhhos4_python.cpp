@@ -544,6 +544,7 @@ NB_MODULE(fhhos4, m)
 		.def_rw("CoarseLevelMinRowsPerProcess", &fhhos4::Solver::CoarseLevelMinRowsPerProcess)
 		.def_rw("CoarseSolverMaxRowsPerProcess", &fhhos4::Solver::CoarseSolverMaxRowsPerProcess)
 		.def_rw("RedistributeCoarseLevels", &fhhos4::Solver::RedistributeCoarseLevels)
+		.def_rw("RedistributeCoarseLevelsOnFirstNode", &fhhos4::Solver::RedistributeCoarseLevelsOnFirstNode)
 #endif
 		.def_rw("CoarseSolver", &fhhos4::Solver::CoarseSolver)
 		.def_rw("MixedPrecision", &fhhos4::Solver::MixedPrecision)

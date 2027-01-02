@@ -304,8 +304,9 @@ namespace fhhos4
 
 	// The reproducibility of the solution (Solver::Reproducibility): the same solution, bit for bit, from run to run, given
 	// the same binary, machine, matrix, parameters and number of processes (each process aggregates its own cells: the
-	// solution depends on the partition). The parallel algorithms that would break it are replaced, the fastest within
-	// it. Not covered: MPI's reductions, deterministic in practice but not by the MPI standard.
+	// solution depends on the partition; with Solver::RedistributeCoarseLevelsOnFirstNode, also the same mapping of the
+	// processes onto the nodes). The parallel algorithms that would break it are replaced, the fastest within it. Not
+	// covered: MPI's reductions, deterministic in practice but not by the MPI standard.
 	enum class ReproducibilityMode
 	{
 		None,            // no guarantee: the fastest. On several processes, MUMPS's coarse solve varies from run to run at
@@ -447,6 +448,14 @@ namespace fhhos4
 		// Allowed in the reproducible modes (Reproducibility): the gather in rank order. false: the coarsest level
 		// stays on the processes (CoarseSolverMaxRowsPerProcess).
 		bool RedistributeCoarseLevels = true;
+		// With RedistributeCoarseLevels, on several nodes, true: the level gathered by it goes first onto the first
+		// processes of the node of the process of rank 0, one per node, if it would still be coarsened on that many
+		// processes; they coarsen it further together, all their exchanges within that node, down to the gather onto the
+		// process of rank 0. Bounds the work of the process of rank 0 as the nodes grow, up to as many nodes as
+		// processes per node. The iterations differ slightly from those of RedistributeCoarseLevels alone, and the results
+		// depend on the mapping of the processes onto the nodes, not only on their number (also in the reproducible modes,
+		// Reproducibility). On one node: the same as RedistributeCoarseLevels alone. Ignored without it.
+		bool RedistributeCoarseLevelsOnFirstNode = false;
 #endif
 		// Solver of the coarsest level. Default: Cholesky for a symmetric matrix, LU otherwise. On several processes:
 		// with RedistributeCoarseLevels (the default), the coarse solver of one process on the process of rank 0; a

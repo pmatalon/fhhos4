@@ -142,8 +142,8 @@ fixed number of processes: none, for a fixed number of threads per process, or w
 
 **Redistribution** (of the coarse levels):
 On several processes, a level moved onto fewer processes, which go on coarsening it while the others wait at each
-visit: today onto the process of rank 0 alone (`RedistributeCoarseLevels`, ADR-0026). Reisner et al.'s "coarse-grid
-redistribution".
+visit: onto the process of rank 0 (`RedistributeCoarseLevels`, ADR-0026), first onto processes of its node with
+`RedistributeCoarseLevelsOnFirstNode`. Reisner et al.'s "coarse-grid redistribution".
 _Avoid_: agglomeration (the cells' agglomeration of the coarsening)
 
 **Owner**:

@@ -34,6 +34,14 @@ gathered on the process 0 in rank order, renumbered there deterministically, and
 of one process. The coarse solve gathered on the process 0 of the strict modes is its case where the gathered level stays the
 coarsest: the same solutions bit for bit (singular matrices: to 1e-14, the kernel's dot products summed on one process).
 
+With `RedistributeCoarseLevelsOnFirstNode` too (ADR-0026, amended 2027-01-02), the results also depend on the mapping
+of the processes onto the nodes: the runs of consecutive ranks of each node decide which processes coarsen the
+intermediate level and which cells each receives. Accepted (2027-01-02, the user): "the same machine" of the guarantee
+then includes the processes per node and their mapping. The strict modes need nothing more: those levels are gathered
+in rank order and coarsened, smoothed and solved by the distributed code of the levels on all the processes.
+`RedistributeCoarseLevels` alone doesn't depend on the mapping: its gathers in two hops deliver in rank order whatever
+the nodes.
+
 Not covered, documented: MPI's reductions (`MPI_Allreduce`), deterministic in practice but not by the MPI standard;
 the program's OpenMP `reduction(+)` on doubles outside the solve (the L2 errors, the full Neumann compatibility check).
 

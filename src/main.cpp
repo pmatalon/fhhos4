@@ -390,6 +390,13 @@ void print_usage() {
 	cout << "      iterations with the K-cycle (+0-1), more with the V-cycle (the gathered level's exact solve becomes a cycle over" << endl;
 	cout << "      the levels under it). Default: 0." << endl;
 	cout << endl;
+	cout << "-redistribute-coarse-levels-on-first-node {0|1}" << endl;
+	cout << "      With -redistribute-coarse-levels 1, on several nodes, 1: the level it gathers goes first onto the first" << endl;
+	cout << "      processes of the node of the process 0, one per node, if it would still be coarsened on that many processes;" << endl;
+	cout << "      they coarsen it further together, all their exchanges within that node, down to the gather onto the process 0." << endl;
+	cout << "      Iterations slightly different from -redistribute-coarse-levels 1 alone, results that depend on the mapping of" << endl;
+	cout << "      the processes onto the nodes; on one node, the same. Default: 0." << endl;
+	cout << endl;
 	cout << "-g {0|1}" << endl;
 	cout << "      Coarse grid operator for the multigrid." << endl;
 	cout << "              0    - discretized operator (default)" << endl;
@@ -869,6 +876,7 @@ int Run(int argc, char* argv[])
 		OPT_CoarseLevelMinRowsPerProcess,
 		OPT_CoarseSolverMaxRowsPerProcess,
 		OPT_RedistributeCoarseLevels,
+		OPT_RedistributeCoarseLevelsOnFirstNode,
 		OPT_Smoothers,
 		OPT_HP_CS,
 		OPT_H_CS,
@@ -983,6 +991,7 @@ int Run(int argc, char* argv[])
 		 { "coarse-level-min-rows-per-proc", required_argument, NULL, OPT_CoarseLevelMinRowsPerProcess },
 		 { "coarse-solver-max-rows-per-proc", required_argument, NULL, OPT_CoarseSolverMaxRowsPerProcess },
 		 { "redistribute-coarse-levels", required_argument, NULL, OPT_RedistributeCoarseLevels },
+		 { "redistribute-coarse-levels-on-first-node", required_argument, NULL, OPT_RedistributeCoarseLevelsOnFirstNode },
 		 { "smoothers", required_argument, NULL, OPT_Smoothers },
 		 { "hp-cs", required_argument, NULL, OPT_HP_CS },
 		 { "cs", required_argument, NULL, OPT_H_CS },
@@ -1508,6 +1517,9 @@ int Run(int argc, char* argv[])
 				break;
 			case OPT_RedistributeCoarseLevels:
 				args.Solver.MG.RedistributeCoarseLevels = atoi(optarg);
+				break;
+			case OPT_RedistributeCoarseLevelsOnFirstNode:
+				args.Solver.MG.RedistributeCoarseLevelsOnFirstNode = atoi(optarg);
 				break;
 			case 'w': 
 				wLoops = atoi(optarg);

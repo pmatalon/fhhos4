@@ -176,6 +176,7 @@ TEST(UAMGLibraryProgram, LibraryDefaults)
 	EXPECT_EQ(s.CoarseLevelMinRowsPerProcess, defaults.CoarseLevelMinRowsPerProcess);
 	EXPECT_EQ(s.CoarseSolverMaxRowsPerProcess, defaults.CoarseSolverMaxRowsPerProcess);
 	EXPECT_EQ(s.RedistributeCoarseLevels, defaults.RedistributeCoarseLevels);
+	EXPECT_EQ(s.RedistributeCoarseLevelsOnFirstNode, defaults.RedistributeCoarseLevelsOnFirstNode);
 #endif
 	EXPECT_EQ(s.CoarseSolver, defaults.CoarseSolver);
 	EXPECT_EQ(s.MixedPrecision, defaults.MixedPrecision);
@@ -186,6 +187,12 @@ TEST(UAMGLibraryProgram, LibraryDefaults)
 	s = parameters();
 	EXPECT_EQ(s.Prolongation, fhhos4::Prolongation::Reconstruction);
 	EXPECT_EQ(s.MixedPrecision, defaults.MixedPrecision);
+#if FHHOS4_MPI
+	// The same default in both: given, the program's value passed
+	args.GivenOptions = { "redistribute-coarse-levels-on-first-node" };
+	args.Solver.MG.RedistributeCoarseLevelsOnFirstNode = true;
+	EXPECT_TRUE(parameters().RedistributeCoarseLevelsOnFirstNode);
+#endif
 
 	args.Solver.SolverCode = "fcguamg";
 	EXPECT_PRED_FORMAT2(::testing::IsSubstring, "-uamg-library-defaults requires -s libuamg", ErrorMessage([&] { ApplyProgramArgumentDefaults(args); }));

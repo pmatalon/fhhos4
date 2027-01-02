@@ -119,8 +119,9 @@ creates its threads at each of MUMPS's small calls, see `PERFORMANCE.md`). Build
   most `MatrixMaxSizeForCoarsestLevel` rows the gathered level stays the coarsest there too. A p-level where the
   coarsening stops, or a stop the rule doesn't predict (the aggregation of the next level stalled), keeps the coarsest
   level on the processes.
-  `Multigrid::RedistributeCoarseLevelsOnFirstNode` (`MultigridArguments`; internal for now, no library parameter nor
-  program option; with `RedistributeCoarseLevels`): at that stop, the coarse level redistributed first onto processes
+  `Multigrid::RedistributeCoarseLevelsOnFirstNode` (`MultigridArguments`; the library's
+  `RedistributeCoarseLevelsOnFirstNode`, the program's `-redistribute-coarse-levels-on-first-node`: off in both; acting
+  only with `RedistributeCoarseLevels`; ADR-0026, amended): at that stop, the coarse level redistributed first onto processes
   of the node of the process 0, one per node, if it would still be coarsened on them (`CoarseLevelNeeded()` of its rows
   on as many processes), otherwise onto the process 0 as above. The rule's transfer (`GatherOnRootByNodes`, its groups
   those of the nodes, or of `Multigrid::RedistributionGroupSize` consecutive ranks: the tests' hook, several groups on
@@ -145,7 +146,7 @@ creates its threads at each of MUMPS's small calls, see `PERFORMANCE.md`). Build
   left on the targets, by a stalled aggregation: the distributed coarse solver on their communicator) and
   `UncondensedAMG::InitializeCoarseSolver()` (the kernels) scope to the targets; the K-cycle rule and the complexities
   need nothing more (each level's sums on its own processes, reached by all of them). The results depend on the groups,
-  so on the mapping of the processes onto the nodes, unlike stage 1's.
+  so on the mapping of the processes onto the nodes, unlike stage 1's (ADR-0024).
   Mixed precision as on one process: `DistributedMatrixOf<float>` (`Cast<float>()`; the constructions in double
   but `AssembleFromLocalRows<T>()`, its sums in double), `Level::SingleDistributedOperator`/`SingleDistributedP`; the
   finest level's float copy of the caller's matrix, the p-levels' operators in double until the end of the setup, the

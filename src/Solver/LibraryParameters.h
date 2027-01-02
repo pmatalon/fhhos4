@@ -260,6 +260,8 @@ public:
 			s.CoarseSolverMaxRowsPerProcess = args.Solver.CoarseSolverMaxRowsPerProcess;
 		if (fromProgram("redistribute-coarse-levels"))
 			s.RedistributeCoarseLevels = mg.RedistributeCoarseLevels;
+		if (fromProgram("redistribute-coarse-levels-on-first-node"))
+			s.RedistributeCoarseLevelsOnFirstNode = mg.RedistributeCoarseLevelsOnFirstNode;
 #endif
 		if (fromProgram("coarse-solver"))
 			s.CoarseSolver = LibraryCoarseSolver(mg.CoarseSolverCode);

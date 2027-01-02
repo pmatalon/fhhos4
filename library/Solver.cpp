@@ -631,6 +631,7 @@ namespace fhhos4
 			mg.CoarseLevelMinRowsPerProcess = s.CoarseLevelMinRowsPerProcess;
 			args.Solver.CoarseSolverMaxRowsPerProcess = s.CoarseSolverMaxRowsPerProcess;
 			mg.RedistributeCoarseLevels = s.RedistributeCoarseLevels;
+			mg.RedistributeCoarseLevelsOnFirstNode = s.RedistributeCoarseLevelsOnFirstNode;
 #endif
 			mg.CoarseSolverCode = LibraryParameters::ProgramCoarseSolver(CoarseSolver, Symmetric);
 			mg.UAMGMixedPrecision = s.MixedPrecision;

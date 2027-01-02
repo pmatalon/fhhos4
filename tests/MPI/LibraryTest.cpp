@@ -590,7 +590,8 @@ TEST(DistributedLibrary, CoarseLevelMinRowsPerProcess)
 // RedistributeCoarseLevels on P processes: the first level under CoarseLevelMinRowsPerProcess (half the faces per
 // process: the second level) gathered on the process 0, which coarsens it down to CoarseMatrixMaxRows: more levels than
 // without, the same number on all the processes, and with the K-cycle (the default) the iterations of the coarse solve
-// on the processes, +0-1
+// on the processes, +0-1. With RedistributeCoarseLevelsOnFirstNode too, on one node (one target, the process 0): the
+// same results bit for bit (several nodes: DistributedUAMG.CoarseLevelsOnTargets, the groups forced)
 TEST(DistributedLibrary, RedistributeCoarseLevels)
 {
 	if (World().Size() == 1)
@@ -603,24 +604,31 @@ TEST(DistributedLibrary, RedistributeCoarseLevels)
 	vector<int64_t> ghosts(system.A_TF.ColMap->Ghosts.begin(), system.A_TF.ColMap->Ghosts.end());
 	Vector cellOnes = Vector::Ones(system.Cells->NOwned), faceOnes = Vector::Ones(system.Faces->NOwned);
 	Vector b_T = Vector::LinSpaced(system.Cells->NOwned, 1, 2), b_F = Vector::Zero(system.Faces->NOwned);
-	int levels[2], iterations[2];
-	for (bool redistribute : { false, true })
+	// 0: off, 1: RedistributeCoarseLevels, 2: also RedistributeCoarseLevelsOnFirstNode
+	int levels[3], iterations[3];
+	Vector solutions[3];
+	for (int redistribute : { 0, 1, 2 })
 	{
 		fhhos4::Solver solver = CartesianSolver(World().Comm());
 		solver.CoarseMatrixMaxRows = 200;
 		solver.CoarseLevelMinRowsPerProcess = (int)(system.Faces->GlobalSize / (2 * World().Size()));
-		solver.RedistributeCoarseLevels = redistribute;
+		solver.RedistributeCoarseLevels = redistribute > 0;
+		solver.RedistributeCoarseLevelsOnFirstNode = redistribute == 2;
 		solver.SetupSym(A_TT, A_TF, A_FF, cellOnes, faceOnes, ghosts);
 		Vector x_T(system.Cells->NOwned), x_F = Vector::Zero(system.Faces->NOwned);
 		fhhos4::Result result = solver.Solve(b_T, b_F, x_T, x_F);
 		EXPECT_TRUE(result.Converged) << redistribute;
 		levels[redistribute] = solver.NumberOfLevels();
 		iterations[redistribute] = result.Iterations;
+		solutions[redistribute] = x_F;
 		EXPECT_EQ(World().Min(levels[redistribute]), World().Max(levels[redistribute])) << redistribute;
 	}
-	EXPECT_EQ(levels[false], 2);
-	EXPECT_GT(levels[true], 2);
-	EXPECT_LE(iterations[true], iterations[false] + 1);
+	EXPECT_EQ(levels[0], 2);
+	EXPECT_GT(levels[1], 2);
+	EXPECT_LE(iterations[1], iterations[0] + 1);
+	EXPECT_EQ(levels[2], levels[1]);
+	EXPECT_EQ(iterations[2], iterations[1]);
+	EXPECT_TRUE((solutions[2].array() == solutions[1].array()).all());
 }
 
 // CoarseSolverMaxRowsPerProcess, the coarsest level left on the processes (RedistributeCoarseLevels false): MUMPS on

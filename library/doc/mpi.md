@@ -66,13 +66,19 @@ waiting.
   (`RedistributeCoarseLevels`, the default), which coarsens it alone and solves its coarsest level there; the other
   processes wait for its correction at each visit (see [Parameters](parameters.md)). The number of iterations may
   change slightly with the number of processes.
+- On several nodes, with `RedistributeCoarseLevelsOnFirstNode` (off by default), that level goes first onto the first
+  processes of the node of the process of rank 0, one per node, which coarsen it further together, their exchanges
+  within that node, before the gather onto the process of rank 0: the work of that process stays bounded as the nodes
+  grow, up to as many nodes as processes per node. The iterations then depend on the mapping of the processes onto the
+  nodes.
 - With `RedistributeCoarseLevels = false`, or when the coarsest level is not gathered (a p-level, or a coarsening that
   cannot go further), the coarsest level stays on the processes: factorized and solved by MUMPS on as few processes as
   keep at most `CoarseSolverMaxRowsPerProcess` of its rows on each (one process by default, up to 1000 rows), each
   gathering the rows of a group of consecutive processes. MUMPS's solutions on several processes vary from run to run
   at the rounding level. On many processes that matrix grows with their number, and so do its factorization and its
   solves.
-- For the same solution from run to run (on the same number of processes), set `Reproducibility` (see
+- For the same solution from run to run (on the same number of processes, and with
+  `RedistributeCoarseLevelsOnFirstNode` the same mapping onto the nodes), set `Reproducibility` (see
   [Parameters](parameters.md)): the coarsest matrix is then gathered on the process of rank 0 and factorized there,
   a serial step (`CoarseSolver::MUMPS` refused).
 - All the parameters work on several processes. The Gauss-Seidel smoothers are Gauss-Seidel within each process (the

@@ -382,16 +382,19 @@ history of the entries trimmed here is in the log's "From Next ideas".
 
 ### Several processes
 
-- **Stage 2: the coarse levels on sub-communicators** (ADR-0026; the measurements: "Distributed memory (MPI)") — for
-  more than 1024 processes. At M = 20 and R = 1000 (the library's defaults), from 128 to 1024 processes, the solve
-  without the coarse solve is flat at k=1 and +22-25% at k = 0, 2, but the coarse solve doubles with the processes
-  (23-43% of the solve at 1024). The switch (`RedistributeCoarseLevels`, the library's default) keeps the slope: its
-  gathers in two hops are cheap (0.63 ms per visit at 4096), but rank 0's work on the gathered level grows, ~7 rows per
-  process (at 1024 0.15-0.52 s of the solve, doubling: ~0.6-2 s at 4096 if it holds). Stage 2: the coarse levels on P'
-  processes, each gathering from a group within a node (0.6 ms), down to `CoarseMatrixMaxRows`. Extrapolated, not
-  measured: +0.35 s in the solve at 2048 (k = 0, 1; k=2 +0.6 s), +1.05 s at 4096 (k=2 +1.9 s); first, the points at 2048
-  and 4096 (below). Stage 2 leaves the setup's growth (x2.8-4.9 from 128 to 1024): mostly levels 0 and 1, the
-  factorization 3-23%.
+- **Stage 2: the coarse levels on rank 0's node** (ADR-0026; the measurements: "Distributed memory (MPI)") — for
+  more than 1024 processes. Implemented 2027-01-02, to measure. At M = 20 and R = 1000 (the library's defaults), from
+  128 to 1024 processes, the solve without the coarse solve is flat at k=1 and +22-25% at k = 0, 2, but the coarse solve
+  doubles with the processes (23-43% of the solve at 1024). The switch (`RedistributeCoarseLevels`, the library's
+  default) keeps the slope: its gathers in two hops are cheap (0.63 ms per visit at 4096), but rank 0's work on the
+  gathered level grows, ~7 rows per process (at 1024 0.15-0.52 s of the solve, doubling: ~0.6-2 s at 4096 if it holds).
+  Stage 2 (`RedistributeCoarseLevelsOnFirstNode`, program `-redistribute-coarse-levels-on-first-node 1` with
+  `-redistribute-coarse-levels 1`; off by default): that level first onto the first processes of rank 0's node, one per
+  node, each receiving a node's share (the same two hops), coarsened there in distributed passes down to the gather
+  onto rank 0; the iterations -1 to +2 against the switch alone in the local tests. Extrapolated, not measured, for the switch alone:
+  +0.35 s in the solve at 2048 (k = 0, 1; k=2 +0.6 s), +1.05 s at 4096 (k=2 +1.9 s); to measure, stage 2 against the
+  switch alone at 256-1024 and at 2048 and 4096 (below): the coarse part of the solve and the iterations. Stage 2 leaves
+  the setup's growth (x2.8-4.9 from 128 to 1024): mostly levels 0 and 1, the factorization 3-23%.
 - **The cluster's open questions** (from the rounds of 2026-12-31 and 2027-01-01, "Distributed memory (MPI)"):
   1. 2048 and 4096 processes: whether the coarse solve keeps doubling (with the switch, rank 0's levels). Every run
      of the round of 2027-01-01 there was killed at 20 min in rank 0's partition by GMSH.
