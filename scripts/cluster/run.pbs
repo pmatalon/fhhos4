@@ -60,9 +60,9 @@ else
 	STRONG=("-k 0 -n 32" "-k 2 -n 12"); LARGE=("-k 0 -n 64" "-k 2 -n 32"); WEAK_N0=16; THREADS_CASES=("${LARGE[@]}")
 	# The scaling curves: ~20k cells per process at n = 16 p^(1/3), ~10k at k=2 (12 p^(1/3): the program's assembly takes
 	# ~8 ms of CPU per cell there); the meshes premesh makes, up to 1024 processes; one problem of ~3.6M unknowns per
-	# degree on one process; one per degree over the nodes: 10M / 30M unknowns at k = 0 / 1 (5M cells), 12M at k=2, from
-	# 32 processes (k=2: 64, its assembly).
-	WEAK_N0_K2=12; PREMESH_P=${PREMESH_P:-1024}; OMP_STRONG=(64 51 40); STRONG_NODES=(102 102 60); STRONG_NODES_FROM=(32 32 64)
+	# degree on one process; one per degree over the nodes: 10M / 30M unknowns at k = 0 / 1 (5M cells), 12M at k=2, all
+	# from 32 processes (one starting point for the curves; k=2's assembly ~6 min per run there).
+	WEAK_N0_K2=12; PREMESH_P=${PREMESH_P:-1024}; OMP_STRONG=(64 51 40); STRONG_NODES=(102 102 60); STRONG_NODES_FROM=(32 32 32)
 	HYBRID_THREADS=8
 	# The weak curves of the steps weak10, hybrid10, redistribute10: n0 = 10 for every degree (~4.5k cells per process),
 	# the only n0 that reaches 4096 processes (n = 160) below GMSH's limit (step_weak); its meshes those of n0 = 20 on 8
@@ -642,28 +642,29 @@ step_tcp() (
 	done
 )
 # code_aster's cube (HHO elasticity), fhhos4 and HPDDM in turn on the same mesh, twice (code_aster builds its mesh once
-# per run: 5-20 min at 10-82M DoFs), up to all the processes: refined 4 to 7 times (167k, 1.3M, 10.3M, 82M DoFs at
-# k = 1: LINEAIRE), the weak scalings at ~40k and ~80k DoFs per process (4 / 32 / 256 and 2 / 16 / 128 / 1024), the
-# strong ones of 1.3M (16 to 256) and 10.3M (128 to 1024); then k = 2 (QUADRATIQUE: ~90k DoFs per process on 4 / 32 /
-# 256). The weak scaling's last point (82M) after the others: its mesh's time, HPDDM's memory are guesses.
+# per run: 2-72 min at 10-82M DoFs, ~35 min on 256 processes), up to all the processes: refined 4 to 7 times (167k,
+# 1.3M, 10.3M, 82M DoFs at k = 1: LINEAIRE), the weak scalings at ~40k and ~80k DoFs per process (4 / 32 / 256 / 2048
+# and 2 / 16 / 128), the strong ones of 1.3M (16 to 256) and 10.3M (128 to 1024); then k = 2 (QUADRATIQUE): the weak
+# scaling at ~90k DoFs per process (4 / 32 / 256), the strong one of 2.8M (32 to 512). 82M on 1024 (80k per process)
+# left out: killed at the job's memory limit (4 GB per process). 2048: a job of 16 nodes (PMIN=2048).
 step_aster_scale() (
 	aster_activate
 	local cases case words solvers="fhhos4 hpddm fhhos4 hpddm"
 	if [ "$QUICK" = 1 ]; then
 		cases=("2 2" "3 4"); k2=("2 4")
 	else
-		cases=("4 2" "4 4" "5 16" "5 32" "5 64" "5 128" "5 256" "6 128" "6 256" "6 512" "6 1024" "7 1024")
-		k2=("4 4" "5 32" "6 256")
+		cases=("4 2" "4 4" "5 16" "5 32" "5 64" "5 128" "5 256" "6 128" "6 256" "6 512" "6 1024" "7 2048")
+		k2=("4 4" "5 32" "5 64" "5 128" "5 256" "5 512" "6 256")
 	fi
 	for case in "${cases[@]}"; do
 		read -r -a words <<< "$case"
 		[ ${words[1]} -le $TOTAL ] && [ ${words[1]} -ge $PMIN ] || continue
-		ASTER_TIME_LIMIT=$((words[0] >= 7 ? 5400 : words[0] >= 6 ? 2400 : 1200)) aster_run scale cube ${words[0]} "$solvers" ${words[1]}
+		ASTER_TIME_LIMIT=$((words[0] >= 7 ? 7200 : words[0] >= 6 ? 2400 : 1200)) aster_run scale cube ${words[0]} "$solvers" ${words[1]}
 	done
 	for case in "${k2[@]}"; do
 		read -r -a words <<< "$case"
 		[ ${words[1]} -le $TOTAL ] && [ ${words[1]} -ge $PMIN ] || continue
-		ASTER_TIME_LIMIT=$((words[0] >= 6 ? 2400 : 1200)) aster_run scale cube ${words[0]} "$solvers" ${words[1]} FORMULATION=QUADRATIQUE
+		ASTER_TIME_LIMIT=$((words[0] >= 6 ? 5400 : 1200)) aster_run scale cube ${words[0]} "$solvers" ${words[1]} FORMULATION=QUADRATIQUE
 	done
 )
 

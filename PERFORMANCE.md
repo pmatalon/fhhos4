@@ -3003,6 +3003,21 @@ fewer bytes read, not more parallelism.
      probe over UCX with `-redistribute-coarse-levels 1`, then the switch's points over UCX against verbs.
   5. Questions 3, 4 and 6 of the round of 2026-12-31 (a second setup in the same processes, the k=0 failure on 2 MUMPS
      processes, Code_Aster at 82M): still open.
+  6. The library page's strong curves from one starting point: k=2 from 32 processes too (`run.pbs`'s
+     `STRONG_NODES_FROM`, set on 2027-01-02), then `library/doc/performance.md`'s "from 64 processes" removed. Its cost
+     in the job of one node (from job 3241927's k=2 n=60 on 64: 3 min 09 per run, 2 min 57 of them the assembly, 1.1 GB
+     per process): ~6 min per run on 32, ~2.2 GB per process (k=1 n=102 took 3.0 GB there), ~12 min for the two runs.
+  7. The elasticity figure's gaps (`library/doc/performance.md`, job 3240744), set in `run.pbs`'s `step_aster_scale` on
+     2027-01-02: (a) HPDDM at k = 2 on 256 processes (22.2M), cut by its run's limit mostly by Code_Aster's mesh (37
+     min on 256 processes, against ~2 min for 10.3M on 128 and 512: not understood): the limit of the k = 2 runs on the
+     finest mesh 2400 -> 5400 s; (b) a strong scaling at k = 2, 2.8M on 32 to 512 processes (HPDDM 181 s on 32, the
+     mesh 7-145 s): ~10 min in all, 64 and 128 in the job of one node; `plot_curves.py`'s strong panel keeps k = 1 only
+     (its `refines`, its title): to extend when the points are back; (c) the weak scaling's 4th point, 82M on 2048
+     processes (40k DoFs per process, as 10.3M on 256): a job of 16 nodes, `STEPS="machine aster_scale" PMIN=2048`, its
+     run's limit 7200 s (the mesh took 72 min on 1024 in job 3240744), ~2 h. 82M on 1024 (80k per process, killed at
+     the job's memory limit) left out: 72 min of mesh for nothing; it needs 8 GB per process (64 processes per node on
+     16 nodes), not in this round. The job of 8 nodes: up to ~1 h more for (a) and (b), ~1 h 15 less without 82M on
+     1024.
   Why n0 = 10 beyond 1024 (from the preparation): conda-forge's GMSH (4.15.2) is built against the system METIS, whose
   `idx_t` has 32 bits, and its ghost cells (`Mesh.PartitionCreateGhostCells`) build the graph of the cells sharing a
   node (`createDualGraph(true)` in `meshPartition.cpp`; METIS partitions on the faces), ~73 entries per cell (counted on
