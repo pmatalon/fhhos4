@@ -22,9 +22,8 @@ The time of the setup and of the solve on a cluster, on up to 1024 processes (MP
   `Solve()`. The best of two runs.
 - **Machine**: nodes of two AMD EPYC 9534 (2 x 64 cores, 768 GB or 1.5 TB), connected by InfiniBand. MPI: one process
   per core, 128 per node. OpenMP: one process on one node, one thread per core.
-- fhhos4 1.6.0, December 2026, with its defaults on several processes: `MinRowsPerProcess` 50 and
-  `CoarseSolverMaxRowsPerProcess` 20000, since then `CoarseLevelMinRowsPerProcess` 20 and 1000, faster from 256
-  processes.
+- MPI: the version after fhhos4 1.6.0, January 2027 (its defaults on several processes: `CoarseLevelMinRowsPerProcess`
+  20, `CoarseSolverMaxRowsPerProcess` 1000). OpenMP and linear elasticity: fhhos4 1.6.0, December 2026.
 
 ## MPI: weak scaling
 
@@ -35,15 +34,14 @@ processes). Ideal weak scaling: flat lines.
 
 ![MPI weak scaling](img/mpi_weak.svg)
 
-- The iterations grow slowly with the size: from 26 to 30 at $k = 1$, from 1 to 512 processes. On 1024 processes,
-  $k = 1$ and $k = 2$ ran one iteration of the K-cycle on the second level instead of two (a defect of fhhos4 1.6.0 on
-  matrices of more than $2^{31}$ non-zeros, fixed in the next version): 32 and 37 iterations instead of 30 and 35.
+- The iterations grow slowly with the size: from 23 to 30 at $k = 0$, from 26 to 30 at $k = 1$, from 31 to 35 at
+  $k = 2$, from 1 to 1024 processes.
 - Up to one node (128 processes), the times grow because the processes share the node's memory bandwidth.
-- From 256 processes, the coarsest level takes a growing part of the time: on 1024 processes at $k = 1$, the
-  factorization of the coarsest matrix (33,000 rows) takes half of the setup, and its solves half of the solve.
-  Factorizing it on more processes, or fewer processes with several threads each, reduces it (see
-  [below](#mpi-processes-and-openmp-threads)).
-- $k = 0$ on 1024 processes: no measurement (the run failed in the factorization of MUMPS, the coarse solver).
+- From 256 processes, the coarsest level takes a growing part of the time: its solves double with the processes (at
+  $k = 1$, 0.15 s on 256 processes, 0.33 s on 1024: a fifth of the solve, the coarsest matrix of 7,800 rows on 8
+  processes). The setup grows 2.6 to 4.5 times from 128 to 1024 processes, mostly in its first two levels.
+- With `RedistributeCoarseLevels = true` ([the parameters](parameters.md)), from 256 to 1024 processes, the setup takes
+  3 to 22% less time and the solve 5 to 15% less, with the same iterations.
 
 ## MPI: strong scaling
 
@@ -53,10 +51,10 @@ lines are the ideal speedup.
 
 ![MPI strong scaling](img/mpi_strong.svg)
 
-The solve keeps scaling up to 1024 processes at $k = 1$ (10.5 s on 32 processes, 0.90 s on 1024: 12 times faster on 32
-times the cores), with 28,000 unknowns per process at the end. The setup is fastest on one node (128 processes): beyond
-it, the factorization of the coarsest matrix grows with the processes it is gathered from (7,000 rows, 0.24 s on 256
-processes, 1.2 s on 1024: two thirds of the setup).
+The solve keeps scaling up to 1024 processes at $k = 1$ (10.7 s on 32 processes, 0.66 s on 1024: 16 times faster on 32
+times the cores), with 28,000 unknowns per process at the end. The setup stops decreasing beyond 2 to 4 nodes (256 to
+512 processes): the factorization of the coarsest matrix (7,000 rows at $k = 1$, 14,000 at $k = 2$) grows with the
+processes it is gathered from, and on 1024 processes it takes about 30% of the setup at $k = 1$, 40% at $k = 2$.
 
 ## OpenMP, on one node
 
@@ -79,20 +77,20 @@ core, on the meshes of the weak scaling. Times in seconds (setup / solve):
 
 | Cores | Mesh | Processes x threads | $k = 0$ | $k = 1$ | $k = 2$ |
 |---|---|---|---|---|---|
-| 128 (1 node) | $n = 81$, $60$ ($k = 2$) | 128 x 1 | 0.32 / 0.51 | 0.51 / 1.22 | 0.44 / 1.41 |
-| | | 16 x 8 | 0.29 / 0.49 | 0.56 / 1.17 | 0.46 / 1.38 |
-| 256 (2 nodes) | $n = 102$, $76$ | 256 x 1 | 0.71 / 0.74 | 0.88 / 1.47 | 0.79 / 1.69 |
-| | | 32 x 8 | 0.41 / 0.55 | 0.68 / 1.31 | 0.54 / 1.55 |
-| 512 (4 nodes) | $n = 128$, $96$ | 512 x 1 | 1.57 / 1.41 | 1.70 / 2.23 | 1.32 / 2.01 |
-| | | 64 x 8 | 0.50 / 0.61 | 0.80 / 1.39 | 0.62 / 1.71 |
-| 1024 (8 nodes) | $n = 161$, $121$ | 1024 x 1 | – | 2.51 / 2.94 | 2.45 / 2.89 |
-| | | 128 x 8 | 0.73 / 0.82 | 1.18 / 1.74 | 0.81 / 1.86 |
+| 128 (1 node) | $n = 81$, $60$ ($k = 2$) | 128 x 1 | 0.31 / 0.48 | 0.50 / 1.22 | 0.45 / 1.50 |
+| | | 16 x 8 | 0.29 / 0.47 | 0.55 / 1.18 | 0.45 / 1.43 |
+| 256 (2 nodes) | $n = 102$, $76$ | 256 x 1 | 0.55 / 0.49 | 0.79 / 1.36 | 0.63 / 1.63 |
+| | | 32 x 8 | 0.42 / 0.55 | 0.66 / 1.31 | 0.53 / 1.55 |
+| 512 (4 nodes) | $n = 128$, $96$ | 512 x 1 | 0.90 / 0.62 | 0.94 / 1.41 | 0.81 / 1.86 |
+| | | 64 x 8 | 0.49 / 0.67 | 0.78 / 1.38 | 0.65 / 1.73 |
+| 1024 (8 nodes) | $n = 161$, $121$ | 1024 x 1 | 1.41 / 0.80 | 1.54 / 1.57 | 1.18 / 2.38 |
+| | | 128 x 8 | 0.70 / 0.80 | 0.94 / 1.59 | 0.83 / 1.97 |
 
-On one node, both are the same. On several nodes, processes of several threads are faster: on 1024 cores, the setup
-2.1 to 3 times and the solve 1.6 to 1.7 times, because the coarsening goes further on fewer processes (a coarsest matrix
-of 1,900 rows instead of 33,000 at $k = 1$). The coarsest matrix factorized on more processes also helps: on 1024
-processes at $k = 1$, `CoarseSolverMaxRowsPerProcess = 1000` (MUMPS on 34 processes instead of 2) gives a setup of
-2.00 s and a solve of 1.91 s, and $k = 0$ runs there (1.89 s and 1.03 s) ([the parameters](parameters.md)).
+On one node, both are the same. On several nodes, processes of several threads set up faster: on 1024 cores 1.4 to 2
+times, because the coarsening goes further on fewer processes (a coarsest matrix of 1,900 rows instead of 7,800 at
+$k = 1$); the solves are the same at $k = 0$ and $k = 1$, 1.2 times faster at $k = 2$. `RedistributeCoarseLevels =
+true` speeds both up ([the parameters](parameters.md)): on 1024 cores, the setup takes 5 to 17% less time and the solve
+8 to 16% less.
 
 ## Linear elasticity
 

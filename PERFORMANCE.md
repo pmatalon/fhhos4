@@ -2334,6 +2334,115 @@ node idle at the start; jobs 2-4 started together, 5 min after job 1.
   per run). Job 4 1 h 13 (1 h 10): `weak` 8 min, `premesh` 1 h 05 (n=202 31 min to its failure). The round 2 h 21
   (estimated 2 h 40): PBS gave the 10 nodes at once.
 
+2027-01-01, the round of the weak curves up to 4096 processes (PBS jobs 3241926 to 3241930,
+`~/code/fhhos4-cluster/results/3241926-3241927-3241928-3241929-3241930`; figures `mpi_weak.svg`, `mpi_strong.svg` in
+`~/code/fhhos4-cluster/plots/3241926-3241927-3241928-3241929-3241930` and `library/doc/img/`,
+`scripts/perf/plot_curves.py`): one tree `v1.6.0-39-g379b97cc` (the switch's gathers in two hops,
+`GatherOnRootByNodes`; the library's defaults M = 20, R = 1000). Cube-tet, `-s fcglibuamg -uamg-library-defaults`,
+whole `par` nodes, one process per core, best of 2, elapsed setup / solve (s), iterations. M is
+`-coarse-level-min-rows-per-proc`, R `-coarse-solver-max-rows-per-proc`; "stage 0" these defaults, "the switch"
+`-redistribute-coarse-levels 1` at the same M. Ratios are times / times of the reference named (x0.5: twice faster).
+Job 1 (build, MPI tests): be-par021, 4 min. Job 2: be-par021, 1 h 14 of 1 h 45, 115 GB. Job 3: 8 nodes (be-par072 to
+079), 2 h 03 of 3 h, 1.07 TB. Job 4: 16 nodes, killed by its walltime (1 h 30). Job 5: 32 nodes, started 2 h 03 after
+the others (when job 3 ended: PBS had 25 nodes `par` free, not 57), killed by its walltime (3 h). OFI's verbs in jobs
+3 and 4; job 5 on UCX (below).
+- **2048 and 4096 processes: no measurement.** Every run of jobs 4 and 5 was killed by `run.pbs`'s timeout per run
+  (`TIMEOUT=1200` in `scale()`) while rank 0 partitioned the mesh with GMSH (n=127 into 2048 parts, n=160 into 4096;
+  estimated 16-20 and 50-80 min when the round was prepared: at or beyond the timeout, which was not raised). A killed
+  run leaves no partition in the cache: each repetition started over (job 4: 4 runs of 20 min; job 5: 7). Job 5's
+  probe of step `net` (k=0 n=32, ~154k cells, into 4096 parts) was killed by its own timeout (300 s) in the partition
+  too, while job 4's (n=25, ~73k cells, into 2048 parts) took ~2 min: GMSH's partition costs with the parts even on a
+  small mesh. Without `mpi.env`, job 5's next steps ran on MPICH's default netmod, UCX.
+- **The gathers to rank 0 up to 4096** (`gather`, job 5, over UCX; 30 doubles per process, rank 0's times, ms):
+
+  | Processes | first gather | gather + scatter per visit | two hops: split by node | two hops: the second hop's first gather | two hops: per visit | TCP: first gather | TCP: per visit |
+  |---|---|---|---|---|---|---|---|
+  | 128 (1 node) | 1.0 | 0.24 | 1.8 | 0.002 | 0.26 | 1.0 | 0.24 |
+  | 256 | 2.8 | 0.51 | 5.4 | 8.0 | 0.29 | 4.1 | 1.97 |
+  | 512 | 3.5 | 0.99 | 12.7 | 4.5 | 0.37 | 13.0 | 4.88 |
+  | 1024 | 4.0 | 3.29 | 26.4 | 11.8 | 0.42 | 32.1 | 11.5 |
+  | 2048 | 3.8 | 3.96 | 39.1 | 33.0 | 0.55 | 90.7 | 25.9 |
+  | 4096 | 26.0 | 8.24 | 81.2 | 77.5 | 0.63 | 281 | 56.9 |
+
+  In two hops, a visit's gather and scatter stays under 0.65 ms up to 4096 processes (x0.13 of one hop at 1024, x0.08
+  at 4096); the setup pays the split by node and the second hop's first gather instead (81 and 78 ms at 4096). UCX's
+  first gather costs little (4 ms at 1024, against 1142 ms over OFI's verbs on 2026-12-31): the connections opened by
+  the first gather are OFI's verbs' cost (`verbs;ofi_rxm`), not InfiniBand's; but UCX hung in MUMPS's setup in three
+  rounds, and its visits in one hop cost twice verbs' at 1024 (3.3 ms against 1.5).
+- **The weak curves at the new defaults** (question 1; n0 = 16, k=2 n0 = 12: the library page's; n0 = 10 for every
+  degree; jobs 2 and 3):
+
+  | P | n0 = 16: k=0 | k=1 | k=2 (n0 = 12) | n0 = 10: k=0 | k=1 | k=2 |
+  |---|---|---|---|---|---|---|
+  | 1 | 0.088 / 0.078, 23 | 0.215 / 0.394, 26 | 0.215 / 0.548, 31 | 0.023 / 0.019, 21 | 0.050 / 0.078, 24 | 0.134 / 0.321, 31 |
+  | 2 | 0.097 / 0.094, 24 | 0.212 / 0.418, 26 | 0.219 / 0.668, 32 | 0.030 / 0.029, 22 | 0.064 / 0.109, 26 | 0.147 / 0.409, 31 |
+  | 4 | 0.104 / 0.109, 24 | 0.224 / 0.450, 26 | 0.235 / 0.698, 31 | 0.029 / 0.030, 23 | 0.062 / 0.123, 26 | 0.147 / 0.466, 32 |
+  | 8 | 0.144 / 0.182, 25 | 0.298 / 0.716, 27 | 0.296 / 1.045, 33 | 0.052 / 0.067, 24 | 0.087 / 0.189, 26 | 0.185 / 0.613, 32 |
+  | 16 | 0.161 / 0.229, 27 | 0.330 / 0.828, 27 | 0.333 / 1.151, 33 | 0.062 / 0.082, 26 | 0.098 / 0.213, 26 | 0.207 / 0.686, 32 |
+  | 32 | 0.192 / 0.268, 27 | 0.364 / 0.921, 28 | 0.350 / 1.225, 34 | 0.067 / 0.100, 26 | 0.107 / 0.254, 27 | 0.219 / 0.747, 33 |
+  | 64 | 0.226 / 0.334, 28 | 0.413 / 1.058, 28 | 0.415 / 1.484, 34 | 0.084 / 0.127, 26 | 0.129 / 0.285, 27 | 0.250 / 0.852, 34 |
+  | 128 | 0.312 / 0.477, 29 | 0.497 / 1.221, 30 | 0.446 / 1.501, 34 | 0.121 / 0.203, 27 | 0.167 / 0.367, 27 | 0.293 / 0.941, 34 |
+  | 256 | 0.553 / 0.494, 28 | 0.790 / 1.357, 30 | 0.628 / 1.630, 35 | 0.298 / 0.229, 27 | 0.343 / 0.418, 28 | 0.438 / 0.989, 34 |
+  | 512 | 0.898 / 0.615, 29 | 0.941 / 1.414, 30 | 0.808 / 1.864, 35 | 0.421 / 0.260, 28 | 0.477 / 0.475, 29 | 0.607 / 1.132, 35 |
+  | 1024 | 1.414 / 0.795, 30 | 1.535 / 1.570, 30 | 1.180 / 2.377, 35 | 0.570 / 0.351, 28 | 0.610 / 0.602, 29 | 0.857 / 1.310, 35 |
+
+  The 256-1024 points at n0 = 16 within 8% of 2026-12-31's "off, M = 20" (the same parameters then). The coarse solve
+  (rank 0's timer: MUMPS's solves with their gathers and scatters), from 128 to 1024: n0 = 16 k=0 0.058, 0.109, 0.192,
+  0.325 s, k=1 0.063, 0.153, 0.197, 0.326, k=2 0.119, 0.179, 0.318, 0.579; n0 = 10 k=0 0.026, 0.064, 0.092, 0.174,
+  k=1 0.034, 0.090, 0.127, 0.235, k=2 0.047, 0.104, 0.168, 0.274. It still doubles with the processes; at 1024 it is
+  41%, 21%, 24% of the solve at n0 = 16 and 50%, 39%, 21% at n0 = 10 (the coarsest ~7 rows per process in both: 7-15k
+  rows on 8-16 MUMPS processes). The setup x2.6-4.5 from 128 to 1024 at n0 = 16 (k=0: level 0 56% of it at 1024; k=1:
+  level 1 57%; k=2: levels 0 and 1 25% and 27%, the coarsest 22%), x2.9-4.7 at n0 = 10.
+- **The switch in two hops** (question 2; job 3; "the switch" against stage 0, the same M = 20):
+
+  | P, k | n0 = 16: stage 0 | the switch | ratios | n0 = 10: stage 0 | the switch | ratios |
+  |---|---|---|---|---|---|---|
+  | 256, k=0 | 0.553 / 0.494, 28 | 0.493 / 0.436, 28 | x0.89 / x0.88 | 0.298 / 0.229, 27 | 0.243 / 0.192, 27 | x0.82 / x0.84 |
+  | 256, k=1 | 0.790 / 1.357, 30 | 0.712 / 1.188, 30 | x0.90 / x0.88 | 0.343 / 0.418, 28 | 0.289 / 0.372, 28 | x0.84 / x0.89 |
+  | 256, k=2 | 0.628 / 1.630, 35 | 0.587 / 1.540, 35 | x0.93 / x0.94 | 0.438 / 0.989, 34 | 0.387 / 0.923, 34 | x0.88 / x0.93 |
+  | 512, k=0 | 0.898 / 0.615, 29 | 0.700 / 0.522, 29 | x0.78 / x0.85 | 0.421 / 0.260, 28 | 0.342 / 0.227, 28 | x0.81 / x0.87 |
+  | 512, k=1 | 0.941 / 1.414, 30 | 0.913 / 1.329, 30 | x0.97 / x0.94 | 0.477 / 0.475, 29 | 0.395 / 0.434, 29 | x0.83 / x0.91 |
+  | 512, k=2 | 0.808 / 1.864, 35 | 0.729 / 1.708, 35 | x0.90 / x0.92 | 0.607 / 1.132, 35 | 0.508 / 1.016, 35 | x0.84 / x0.90 |
+  | 1024, k=0 | 1.414 / 0.795, 30 | 1.369 / 0.745, 30 | x0.97 / x0.94 | 0.570 / 0.351, 28 | 0.452 / 0.324, 28 | x0.79 / x0.92 |
+  | 1024, k=1 | 1.535 / 1.570, 30 | 1.366 / 1.413, 30 | x0.89 / x0.90 | 0.610 / 0.602, 29 | 0.535 / 0.591, 29 | x0.88 / x0.98 |
+  | 1024, k=2 | 1.180 / 2.377, 35 | 0.927 / 2.145, 35 | x0.79 / x0.90 | 0.857 / 1.310, 35 | 0.661 / 1.209, 35 | x0.77 / x0.92 |
+
+  - The switch now wins at every point: setup x0.77-0.97, solve x0.84-0.98, the same iterations. In one hop
+    (2026-12-31) it lost (setup x1.07-1.78); against it, two hops: setup x0.75-0.82 (256), x0.57-0.61 (512), x0.45-0.60
+    (1024), solve x0.74-0.95. The setup's excess of one hop (0.85-1.11 s at 1024) is gone.
+  - Rank 0's levels (from the gathered one: its gather and scatter, rank 0's levels and its coarse solve; rank 0's
+    timers by level), from 256 to 1024: n0 = 16 k=0 0.056, 0.106, 0.264 s, k=1 0.063, 0.117, 0.184, k=2 0.120, 0.222,
+    0.515; n0 = 10 k=0 0.035, 0.068, 0.147, k=1 0.046, 0.088, 0.162, k=2 0.052, 0.107, 0.215. Below stage 0's coarse
+    solve at 1024 (x0.56-0.89), but doubling too: rank 0 coarsens alone the gathered level, ~7 rows per process (1.6k
+    rows at 256, 7-15k at 1024). The switch moves the wall, it does not remove it.
+- **MPI x OpenMP** (P / 8 processes of 8 threads, `-ppn 16`), without / with the switch:
+
+  | Cores (P x 8) | n0 = 16: k=0 | k=1 | k=2 | n0 = 10: k=0 | k=1 | k=2 |
+  |---|---|---|---|---|---|---|
+  | 128 (16 x 8) | 0.292 / 0.469 (28) | 0.552 / 1.176 (30) | 0.452 / 1.428 (34) | 0.083 / 0.129 (28) | 0.137 / 0.295 (27) | 0.287 / 0.885 (34) |
+  | 256 (32 x 8) | 0.417 / 0.548, 0.398 / 0.525 (30) | 0.660 / 1.311, 0.653 / 1.280 (30) | 0.530 / 1.552, 0.519 / 1.539 (35) | 0.180 / 0.195, 0.159 / 0.178 (28) | 0.231 / 0.389, 0.200 / 0.373 (28) | 0.366 / 0.932, 0.366 / 0.921 (34) |
+  | 512 (64 x 8) | 0.489 / 0.668, 0.450 / 0.541 (30) | 0.781 / 1.380, 0.711 / 1.382 (30) | 0.649 / 1.734, 0.591 / 1.630 (35) | 0.240 / 0.296, 0.186 / 0.246 (28) | 0.331 / 0.444, 0.249 / 0.430 (29) | 0.463 / 1.075, 0.397 / 1.035 (35) |
+  | 1024 (128 x 8) | 0.700 / 0.796, 0.617 / 0.672 (31) | 0.943 / 1.587, 0.899 / 1.467 (31) | 0.829 / 1.967, 0.687 / 1.767 (35) | 0.332 / 0.331, 0.249 / 0.270 (29) | 0.383 / 0.586, 0.340 / 0.481 (29) | 0.546 / 1.225, 0.459 / 1.096 (35) |
+
+  At 1024, against pure MPI at stage 0 (n0 = 16): setup x0.50 / x0.61 / x0.70 (k = 0, 1, 2), solve x1.00 / x1.01 /
+  x0.83 (the hybrid's coarsest 0.9-1.9k rows on 1-2 MUMPS processes, against 7.8-15k); both with the switch: setup
+  x0.45 / x0.66 / x0.74, solve x0.90 / x1.04 / x0.82.
+- **Strong scaling** (question 1; `strongnodes`, jobs 2 and 3), 32 / 64 / 128 / 256 / 512 / 1024 processes: k=0 n=102
+  1.659 / 2.291, 0.892 / 1.139, 0.544 / 0.749, 0.546 / 0.489, 0.648 / 0.481, 0.605 / 0.397 (28-30 iterations); k=1
+  n=102 3.287 / 10.673, 1.780 / 5.109, 0.957 / 2.509, 0.805 / 1.381, 0.732 / 0.929, 1.043 / 0.655 (29-30); k=2 n=60
+  (from 64) 0.771 / 2.737, 0.442 / 1.552, 0.407 / 0.860, 0.546 / 0.711, 0.912 / 0.554 (34). The solve at k=1 x16.3 on
+  32 times the cores (2026-12-30: x11.7, the old defaults); the setup's minimum at 256-512; at 1024 the coarse solve
+  38-48% of the solve and the factorization 28% (k=1) and 41% (k=2) of the setup (7.0k and 14.1k rows).
+- **k=0 at n0 = 20 over the nodes** (question 5; `weak20`): 0.858 / 0.845, 30 (256, n=127), 1.463 / 0.969, 30 (512,
+  n=160); the coarse solve 0.209 and 0.319 s (3.8k rows on 4 MUMPS processes, 9.8k on 10), the factorization 0.021 and
+  0.274 s. On one node (2026-12-31, job 4): 0.521 / 0.689, 29 at 128. 1024 skipped (n=202: GMSH's limit).
+- The walltime: job 2 1 h 14 (estimated 70 min): `weak` 30 min, `weak10` 17 min, `strongnodes` 20 min, `hybrid` 4 min,
+  `hybrid10` 2 min. Job 3 2 h 03 (estimated 2 h 05): `net` 1 min, `weak20` 15 min (its partitions of n=127 into 256
+  parts and n=160 into 512, made by its first runs), `weak` 16 min, `redistribute` 15 min, `weak10` 19 min,
+  `redistribute10` 9 min, `hybrid` 26 min, `strongnodes` 7 min, `hybrid10` 14 min. Jobs 4 and 5: their walltimes
+  spent on partitions killed at 20 min (above). PBS started jobs 1-4 together (25 nodes), job 5 (32 nodes) only when
+  job 3 ended.
+
 **The reproducibility modes** (2026-11-26, ADR-0024): the cost of `-reproducibility on-any-nthreads` against `none`
 (the default), within the memory caps, plugged in, best of 2, elapsed setup / solve (s). Ratios are times with / times
 without (x0.5: twice faster). Scripts and logs: `build/bench_repro/` (`run.sh`), `build-mpi/bench_repro_mpi/`.
@@ -2822,7 +2931,9 @@ fewer bytes read, not more parallelism.
   pure MPI at 1024 near the hybrid's times. Measured 2026-12-31 (the round of the coarse levels on rank 0): the
   parameters alone (stage 0: `MinRowsPerProcess` = 20, `CoarseSolverMaxRowsPerProcess` = 1000) reach the hybrid's solve
   at k=1 on 1024 (1.574 s against 1.593; the setup 1.417 against 0.986), the coarsest 4 times smaller (7.8k rows);
-  stage 1 (the coarse levels on rank 0) loses to it on 8 nodes (setup x1.07-1.78, solve x0.92-1.22).
+  stage 1 (the coarse levels on rank 0) loses to it on 8 nodes (setup x1.07-1.78, solve x0.92-1.22). Its gathers in
+  two hops (2027-01-01) turn it around: stage 1 wins over stage 0 from 256 to 1024 (setup x0.77-0.97, solve
+  x0.84-0.98), but rank 0's levels still double with the processes.
 - **The round of 2026-12-31** (jobs 3241363-3241366; "Distributed memory (MPI)", the round of the coarse levels on
   rank 0) — answered: the 1024 points of k = 1, 2 with the overflow fixed (30 and 35 iterations, as at 512); only the
   first gather to rank 0 pays (the connections of OFI's verbs, ~1.3 ms per process outside rank 0's node); the switch
@@ -2831,8 +2942,8 @@ fewer bytes read, not more parallelism.
   out. The questions it leaves:
   1. Done on 2027-01-01: the library's defaults `CoarseLevelMinRowsPerProcess` = 20 (renamed from `MinRowsPerProcess`,
      the program's option `-coarse-level-min-rows-per-proc`) and `CoarseSolverMaxRowsPerProcess` = 1000 (ADR-0021
-     amended; the program's stay 50 and 20000). Left: the library page's curves again (`library/doc/performance.md`: its
-     1024 points ran the overflow and the old defaults), every point at the new defaults (weak, strong, hybrid).
+     amended; the program's stay 50 and 20000). The library page's curves at the new defaults: done on 2027-01-02 (the
+     round of 2027-01-01), up to 1024 processes.
   2. Stage 2 (the coarse levels on sub-communicators) for more than 1024 processes: at the new defaults, from 128 to
      1024, the solve without the coarse solve is flat at k=1 and +22-25% at k = 0, 2, but the coarse solve doubles with
      the processes (23-43% of the solve at 1024; the round's entry, "the weak curve at M = 20, R = 1000"): ADR-0026's
@@ -2856,45 +2967,51 @@ fewer bytes read, not more parallelism.
      processes), not the bug.
   5. k=0 at n0 = 20 over the nodes: 256 and 512 (n=127, 160, in the cache; their partitions into 256 / 512 parts paid by
      the first run). 1024 needs n=202, whose partition GMSH fails (37M cells, `std::bad_array_new_length`): another
-     partitioner, or n0 = 20 up to 512 only.
+     partitioner, or n0 = 20 up to 512 only. Done (the round of 2027-01-01): 256 and 512.
   6. Code_Aster: 82M needs more than 4 GB per process (`MEM=750gb`, the `par` nodes' 768 GB, or 64 processes per node)
      and 72 min of mesh; its 10.3M mesh on 256 processes took 35 min (2 min on 128, 512, 1024): another count or last.
   The walltime's lessons: the estimates from the previous round's runs held (each job within 10%); PBS gave 10 nodes at
   once (jobs 2-4 together, 5 min after the build).
-- **The round prepared on 2027-01-01** (tree `v1.6.0-39-g379b97cc`: the switch's gathers in two hops, the library's
-  defaults M = 20 and R = 1000, and the scripts below; whole `par` nodes; the build alone in job 1, then jobs 2-5 at the
-  same time, 57 nodes) — questions 1, 2 and 5 of the round of 2026-12-31 above, and the weak curves up to 4096
-  processes, by job:
-  - Job 2, one node (1 h 45, estimated 70 min): the library page's curves up to one node at the new defaults (question
-    1): `weak` (n0 = 16, k=2 12), `strongnodes` (32-128), `hybrid` (16 x 8); the points of one node at n0 = 10
-    (`weak10`, `hybrid10`, below).
-  - Job 3, 8 nodes, 256 to 1024 processes (3 h, estimated 2 h 05): `weak20` (question 5: k=0 at n0 = 20 on 256 and 512
-    processes; its partitions of n=127 into 256 parts and of n=160 into 512 are those of `hybrid10` at 2048 and 4096
-    cores, made here rather than by rank 0 while 16 or 32 nodes wait); `weak` (question 1, and the reference of the
-    next step); `redistribute` (question 2: the switch in two hops at the same points, M = 20, against `weak`: its
-    setup's excess at 1024, 0.85-1.11 s in one hop, and its visits' gather and scatter, 1.53 ms); `weak10` and
-    `redistribute10` (n0 = 10 from 256 processes); `hybrid`, `strongnodes` (question 1); `hybrid10`.
-  - Job 4, 16 nodes, 2048 processes (1 h 30, estimated 30-40 min: rank 0 partitions n=127 into 2048 parts first,
-    ~16-20 min): `weak10`, `redistribute10`, `hybrid10` (256 x 8).
-  - Job 5, 32 nodes, 4096 processes (3 h, estimated 70-110 min: rank 0 partitions n=160 into 4096 parts first, 50-80
-    min extrapolated from the first runs of job 3239859, 121 s for 4.8M cells into 256 parts, 352 s for 9.4M into 512,
-    1134 s for 18.7M into 1024: per million cells x1.6-1.7 for each doubling of the parts): `gather` (128 to 4096
-    processes; also the gathers in two hops, `gather_latency 30 bynodes` on fresh connections: the second hop's first
-    gather against the next ones, and the two hops' gather and scatter per visit); `weak10` (question 2: whether the
-    coarse solve keeps doubling at 2048 and 4096; at n0 = 10 the fine levels do 4 times less work than at n0 = 16 and
-    the coarsest level is as large, ~20-30 rows per process: its share of the solve larger); `redistribute10`;
-    `hybrid10` (512 x 8: the coarsest 8 times smaller).
-  - Why n0 = 10 beyond 1024: conda-forge's GMSH (4.15.2) is built against the system METIS, whose `idx_t` has 32
-    bits, and its ghost cells (`Mesh.PartitionCreateGhostCells`) build the graph of the cells sharing a node
-    (`createDualGraph(true)` in `meshPartition.cpp`; METIS partitions on the faces), ~73 entries per cell (counted on
-    the cube's meshes n=24 and 40): its size overflows above ~29M cells, n = 186 (n=161 passed, n=202 threw). n0 = 16
-    stops at 1024 (2048 needs n=203, 37.6M cells); n0 = 10 reaches n=160 at 4096, its meshes those of n0 = 20 on 8
-    times fewer processes, all in the cache. GMSH built with its own METIS (64-bit indices on 64-bit machines: the
-    official binaries, a default build from the sources) has no such limit.
-  - Not in this round: question 3 (a second setup in the same processes: no way to set up twice in one run yet), 4
-    (the k=0 failure on 2 MUMPS processes: locally first), 6 (Code_Aster at 82M); the strong scaling at 2048 and 4096
-    (its partitions: ~20 min of rank 0 while 16 or 32 nodes wait). `net`'s probe now runs ~36 cells per process (n = 2
-    P^(1/3); n=16 on 4096 processes would leave ~4, and a probe that fails for its mesh leaves UCX to the next steps).
+- **The round of 2027-01-01** (jobs 3241926-3241930; "Distributed memory (MPI)", the round of the weak curves up to 4096
+  processes) — answered: the library page's curves at the new defaults up to 1024 processes (question 1 of the round of
+  2026-12-31; `library/doc/performance.md` redrawn on 2027-01-02); the switch in two hops wins over stage 0 at every
+  point from 256 to 1024 (setup x0.77-0.97, solve x0.84-0.98, the same iterations), its visits' gather and scatter
+  under 0.65 ms up to 4096 processes; at the new defaults the coarse solve still doubles with the processes up to 1024,
+  and with the switch rank 0's levels do too; k=0 at n0 = 20 on 256 and 512 (question 5). Not answered: 2048 and 4096
+  processes (jobs 4 and 5: every run killed at 20 min in rank 0's partition by GMSH). The questions it leaves:
+  1. The switch (`RedistributeCoarseLevels`) on by default? It wins at every point measured on several nodes: pure MPI
+     setup x0.77-0.97, solve x0.84-0.98; hybrid (P / 8 x 8) x0.75-1.00, x0.81-1.00; and costs nothing on one node
+     (2026-12-31: setup x0.95-1.01, solve x0.83-1.03, where one hop and two are the same). A default of the library
+     (ADR-0008, ADR-0026): the user's decision. Before it: the V-cycle (more iterations with the switch), and the points
+     beyond 1024 (item 2).
+  2. 2048 and 4096 processes (question 2 of the round of 2026-12-31: whether the coarse solve keeps doubling; with the
+     switch, rank 0's levels). The partitions first, out of the measured jobs: in a job of one node with the walltime
+     they need (`OpenPart()` writes GMSH's split files with ghost cells into `<mesh>_<P>parts/` of the cache: the env's
+     `gmsh` executable or its Python API with the options of `GMSHMesh.h` would make them without P processes), or at
+     least `TIMEOUT` above the partition's time (the first run pays it, the next reads the cache). Before the round,
+     locally: what the partition's time depends on. Job 4's probe took ~2 min for ~73k cells into 2048 parts, job 5's
+     more than 5 min for ~154k cells into 4096, while 18.7M cells into 1024 took 19 min (job 3239859): a cost per part
+     (METIS's k-way, the ghost cells, or writing P files on GPFS), to time with GMSH on a small mesh into 1024-4096 parts.
+  3. Stage 2 (the coarse levels on sub-communicators; item 2 of the round of 2026-12-31): the switch moves the wall
+     without removing it. Its gathers in two hops are cheap (0.63 ms per visit at 4096); what grows is rank 0's work on
+     the gathered level, ~7 rows per process (at 1024 0.15-0.52 s of the solve, doubling: ~0.6-2 s at 4096 if it
+     holds).
+  4. UCX with the switch: its first gather costs ~nothing (4 ms at 1024, against 1142 ms over OFI's verbs), and it
+     hung only in MUMPS's setup (three rounds), which the switch does not call (Eigen's factorization on rank 0). A
+     probe over UCX with `-redistribute-coarse-levels 1`, then the switch's points over UCX against verbs.
+  5. Questions 3, 4 and 6 of the round of 2026-12-31 (a second setup in the same processes, the k=0 failure on 2 MUMPS
+     processes, Code_Aster at 82M): still open.
+  Why n0 = 10 beyond 1024 (from the preparation): conda-forge's GMSH (4.15.2) is built against the system METIS, whose
+  `idx_t` has 32 bits, and its ghost cells (`Mesh.PartitionCreateGhostCells`) build the graph of the cells sharing a
+  node (`createDualGraph(true)` in `meshPartition.cpp`; METIS partitions on the faces), ~73 entries per cell (counted on
+  the cube's meshes n=24 and 40): its size overflows above ~29M cells, n = 186 (n=161 passed, n=202 threw). n0 = 16
+  stops at 1024 (2048 needs n=203, 37.6M cells); n0 = 10 reaches n=160 at 4096, its meshes those of n0 = 20 on 8 times
+  fewer processes, all in the cache. GMSH built with its own METIS (64-bit indices on 64-bit machines: the official
+  binaries, a default build from the sources) has no such limit.
+  The walltime's lessons: jobs 2 and 3 within 6% of their estimates; a run's timeout must exceed what its first run
+  pays once (the partition into P parts), or that cost must leave the measured jobs, and the probe of step `net` too
+  (its partition into 4096 parts beyond its 300 s: UCX then ran job 5); PBS gave 25 nodes `par` at once, not 57: job 5
+  (32 nodes) waited 2 h for job 3's end, so a round of more than ~25 nodes runs in two waves.
 - **The NUMA follow-ups** — after the round of 2026-12-23 ("Distributed memory (MPI)"), on one node, the trees
   numafix and its next version: the pre-smoother's block inverses written first by the static split; the work vectors
   in fresh memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`, an environment variable: no code); Lanczos
